@@ -46,6 +46,9 @@ Cliquez sur l'icône de fusée dans la barre supérieure :
 - **Photo aléatoire (100 dernières)** : tire une publication parmi les
   100 dernières APOD, puis télécharge et applique son image.
   Les publications vidéo sont écartées, sans remonter au-delà de ces 100.
+- **Choisir une date** : sélectionnez une date dans le calendrier ou saisissez-la
+  au format `AAAA-MM-JJ`, puis cliquez sur **Appliquer**. Les archives commencent
+  le 16 juin 1995 ; la touche Entrée dans le champ déplace le calendrier.
 - **Affichage du fond** : étiré (par défaut), original centré à sa taille
   réelle, adapté sans déformation, adapté avec bords floutés ou mosaïque à
   taille réelle. Le flou est rendu par GNOME Shell sur chaque écran ; il
@@ -90,7 +93,8 @@ pour lire les 100 publications via l'API publique WordPress NASA.
 L'extension lit le bloc APOD réel, pas l'image de partage des métadonnées.
 Les images sont téléchargées à leur résolution source.
 
-Seuls les hôtes HTTPS `science.nasa.gov` et `assets.science.nasa.gov` sont autorisés,
+Seuls les hôtes HTTPS `apod.nasa.gov`, `science.nasa.gov` et
+`assets.science.nasa.gov` sont autorisés,
 y compris lors des redirections. Les variables de proxy système `HTTP_PROXY` et
 `HTTPS_PROXY` sont prioritaires. Si elles sont absentes, le proxy GNOME est
 résolu pour chaque adresse, y compris via un script de configuration automatique.
@@ -98,7 +102,7 @@ Seule la première route proposée est utilisée ; les proxys HTTP et l'accès d
 sont pris en charge. La limite est de 100 Mio par image et le délai réseau de
 40 secondes par requête.
 
-En cas d'erreur réseau, de page modifiée ou d'APOD vidéo du jour, une notification
+En cas d'erreur réseau, de page modifiée ou d'APOD vidéo choisi, une notification
 explique le problème et le fond actuel reste inchangé. Les favoris restent
 utilisables hors ligne. Les légendes restent dans la langue publiée par NASA.
 Les crédits sont conservés : certaines images APOD sont protégées par les droits

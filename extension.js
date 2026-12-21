@@ -1,17 +1,27 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Animation from 'resource:///org/gnome/shell/ui/animation.js';
+import * as Calendar from 'resource:///org/gnome/shell/ui/calendar.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {ajouterInfobulle, ajouterVersion} from './informations.js';
+
+const SourceCalendrier = GObject.registerClass(class SourceCalendrier extends Calendar.EventSourceBase {
+    get isLoading() { return false; }
+    get hasCalendars() { return false; }
+    requestRange() {}
+    getEvents() { return []; }
+    hasEvents() { return false; }
+});
 
 export default class NasaApod extends Extension {
     enable() {
@@ -123,6 +133,40 @@ export default class NasaApod extends Extension {
             element.activate = () => this._executer(action);
             menu.addMenuItem(element);
         }
+        const dates = new PopupMenu.PopupSubMenuMenuItem('Choisir une date');
+        const calendrier = new Calendar.Calendar();
+        calendrier.setEventSource(new SourceCalendrier());
+        const saisie = new St.Entry({
+            text: GLib.DateTime.new_now_local().format('%Y-%m-%d'),
+            accessible_name: 'Date APOD au format AAAA-MM-JJ',
+            can_focus: true,
+            x_expand: true,
+        });
+        calendrier.connect('selected-date-changed', (_calendrier, date) =>
+            saisie.set_text(date.format('%Y-%m-%d')));
+        saisie.clutter_text.connect('activate', () => {
+            const texte = saisie.get_text();
+            const jour = new Date(`${texte}T12:00:00`);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(texte) || Number.isNaN(jour.getTime())
+                || `${jour.getFullYear()}-${String(jour.getMonth() + 1).padStart(2, '0')}-${String(jour.getDate()).padStart(2, '0')}` !== texte) {
+                Main.notifyError('NASA APOD', 'Date attendue au format AAAA-MM-JJ.');
+                return;
+            }
+            calendrier.setDate(jour);
+        });
+        const ligneDate = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        ligneDate.add_child(saisie);
+        const boutonDate = new St.Button({
+            label: 'Appliquer', style_class: 'button nasa-apod-action',
+            can_focus: true, accessible_name: 'Appliquer la photo à cette date',
+        });
+        boutonDate.connect('clicked', () => this._executer('date', saisie.get_text()));
+        ligneDate.add_child(boutonDate);
+        dates.menu.addMenuItem(ligneDate);
+        const ligneCalendrier = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        ligneCalendrier.add_child(calendrier);
+        dates.menu.addMenuItem(ligneCalendrier);
+        menu.addMenuItem(dates);
         this._chargement = new PopupMenu.PopupMenuItem('Chargement de l’image…', {reactive: false});
         this._spinner = new Animation.Spinner(16);
         this._chargement.add_child(this._spinner);
@@ -264,7 +308,7 @@ export default class NasaApod extends Extension {
         this._occupe = true;
         this._cacherInfobulle();
         this._bouton.menu.setSensitive(false);
-        this._chargement.label.text = ['jour', 'aleatoire', 'actualiser'].includes(action)
+        this._chargement.label.text = ['jour', 'aleatoire', 'actualiser', 'date'].includes(action)
             ? 'Chargement de l’image…' : 'Opération en cours…';
         this._chargement.show();
         this._spinner.play();
@@ -299,7 +343,7 @@ export default class NasaApod extends Extension {
                         || (action !== 'etat' && (
                         etat.courante.fichier !== fichierPrecedent
                         || appliquerAuDemarrage
-                        || ['jour', 'aleatoire', 'charger', 'mode'].includes(action)))))
+                        || ['jour', 'aleatoire', 'date', 'charger', 'mode'].includes(action)))))
                         this._appliquer(etat.courante, etat.mode);
                 } catch (erreur) {
                     if (!annulation.is_cancelled() && this._annulation === annulation) {

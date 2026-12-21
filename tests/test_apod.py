@@ -89,6 +89,30 @@ class TestAPOD(unittest.TestCase):
                 apod.choisir_photo(True)
         self.assertEqual(reseau.call_count, 100)
 
+    def test_photo_a_date_et_erreurs_conservent_etat(self):
+        url = "https://apod.nasa.gov/apod/ap001221.html"
+        ancienne_page = page().replace("December 21, 2026", "December 21, 2000")
+        with patch("apod.recuperer", return_value=ancienne_page.encode()) as reseau:
+            photo = apod.photo_a_date("2000-12-21")
+        self.assertEqual(photo["page"], url)
+        reseau.assert_called_once_with(url)
+        with tempfile.TemporaryDirectory() as temporaire:
+            dossier = Path(temporaire)
+            with patch("apod.recuperer", side_effect=[ancienne_page.encode(), b"\xff\xd8\xffimage"]):
+                etat = apod.executer(dossier, "date", "2000-12-21")
+            self.assertEqual(etat["courante"]["date"], "2000-12-21")
+            avant = (dossier / "etat.json").read_bytes()
+            for valeur in (None, "1995-06-15", "2999-01-01", "20261221", "2026-02-30"):
+                with self.subTest(valeur=valeur), self.assertRaises(ValueError):
+                    apod.executer(dossier, "date", valeur)
+            with patch("apod.recuperer", return_value=page(False).encode()):
+                with self.assertRaises(apod.PasDePhoto):
+                    apod.executer(dossier, "date", "2000-12-21")
+            with patch("apod.recuperer", return_value=ancienne_page.encode()):
+                with self.assertRaisesRegex(ValueError, "Aucune publication"):
+                    apod.executer(dossier, "date", "2000-12-20")
+            self.assertEqual((dossier / "etat.json").read_bytes(), avant)
+
     def test_favoris_hors_ligne_atomicite_et_nettoyage(self):
         photo = apod.lire_photo(page(), apod.ACCUEIL)
         with tempfile.TemporaryDirectory() as temporaire:

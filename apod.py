@@ -22,6 +22,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 SITE = "https://science.nasa.gov"
 ACCUEIL = f"{SITE}/apod/"
 ARCHIVE = f"{ACCUEIL}archive/"
+PREMIER_APOD = date(1995, 6, 16)
 NOM_IMAGE = re.compile(r"[a-f0-9]{64}\.(?:jpg|png|webp|gif)")
 BALISES_VIDES = {
     "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -36,7 +37,7 @@ class PasDePhoto(ValueError):
 def verifier_url(url):
     cible = urlsplit(url)
     if (cible.scheme != "https"
-            or cible.hostname not in {"science.nasa.gov", "assets.science.nasa.gov"}
+            or cible.hostname not in {"apod.nasa.gov", "science.nasa.gov", "assets.science.nasa.gov"}
             or cible.username or cible.password or cible.port not in (None, 443)):
         raise ValueError(f"Adresse NASA non autorisée : {url}")
     return url
@@ -215,6 +216,20 @@ def choisir_photo(aleatoire=False):
     raise PasDePhoto("Aucune photo parmi les 100 dernières publications APOD.")
 
 
+def photo_a_date(valeur):
+    try:
+        jour = date.fromisoformat(valeur)
+    except (TypeError, ValueError):
+        raise ValueError("Date attendue au format AAAA-MM-JJ.") from None
+    if jour.isoformat() != valeur or not PREMIER_APOD <= jour <= date.today():
+        raise ValueError("Date attendue entre le 16 juin 1995 et aujourd'hui.")
+    url = f"https://apod.nasa.gov/apod/ap{jour:%y%m%d}.html"
+    photo = lire_photo(recuperer(url).decode("utf-8"), url)
+    if photo["date"] != valeur:
+        raise ValueError("Aucune publication APOD trouvée à cette date.")
+    return photo
+
+
 def extension_image(contenu):
     if contenu.startswith(b"\xff\xd8\xff"):
         return "jpg"
@@ -301,8 +316,9 @@ def executer(dossier, action, valeur=None):
     if action == "actualiser" and etat["verification"] == aujourd_hui:
         if etat["courante"] and (dossier / etat["courante"]["fichier"]).is_file():
             return etat
-    if action in {"jour", "aleatoire", "actualiser"}:
-        photo = telecharger_photo(choisir_photo(action == "aleatoire"), dossier)
+    if action in {"jour", "aleatoire", "actualiser", "date"}:
+        photo = photo_a_date(valeur) if action == "date" else choisir_photo(action == "aleatoire")
+        photo = telecharger_photo(photo, dossier)
         etat["precedente"] = etat["courante"]["fichier"] if etat["courante"] else None
         etat["courante"] = photo
         etat["verification"] = aujourd_hui
@@ -361,7 +377,7 @@ def main():
     parser.add_argument("--dossier", type=Path, default=Path(
         os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))) / "nasa-apod")
     parser.add_argument("action", choices=(
-        "etat", "actualiser", "jour", "aleatoire", "sauver", "charger", "effacer", "mode",
+        "etat", "actualiser", "jour", "aleatoire", "date", "sauver", "charger", "effacer", "mode",
         "actualisation_auto", "afficher_info"))
     parser.add_argument("valeur", nargs="?")
     args = parser.parse_args()

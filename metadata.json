@@ -3,6 +3,6 @@
   "name": "Fonds d’écran NASA APOD",
   "description": "Fond d'écran NASA APOD quotidien, bouton aléatoire, légende et dix favoris locaux.",
   "shell-version": ["46"],
-  "version": 3,
+  "version": 4,
   "url": "https://github.com/thib1984/extension_gnome_nasa_wallpaper"
 }

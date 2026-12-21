@@ -8,7 +8,7 @@ class Acteur {
         Object.assign(this, proprietes);
         this.enfants = [];
         this.signaux = {};
-        this.clutter_text = {};
+        this.clutter_text = {connect: (signal, fonction) => { this.signaux[`texte:${signal}`] = fonction; }};
     }
 
     add_child(enfant) { this.enfants.push(enfant); enfant.parent = this; }
@@ -32,6 +32,8 @@ class Acteur {
     get_transformed_position() { return [100, 20]; }
     get_preferred_height() { return [100, 100]; }
     set_position(x, y) { this.position = [x, y]; }
+    set_text(texte) { this.text = texte; }
+    get_text() { return this.text; }
 }
 
 class Menu {
@@ -74,11 +76,25 @@ const contexte = {
     }},
     Clutter: {Actor: Acteur, ActorAlign: {CENTER: 1}},
     GLib: {
+        DateTime: {new_now_local: () => ({format: () => '2026-12-21'})},
         get_user_data_dir: () => '/donnees',
         build_filenamev: parties => parties.join('/'),
         timeout_add_seconds: (_priorite, _secondes, fonction) => { minuteur = fonction; return 1; },
         PRIORITY_DEFAULT: 0,
         SOURCE_CONTINUE: 1,
+    },
+    GObject: {registerClass: classe => classe},
+    Calendar: {
+        EventSourceBase: class {},
+        Calendar: class extends Acteur {
+            setEventSource(source) { this.source = source; }
+            setDate(date) {
+                this.date = date;
+                this.signaux['selected-date-changed'](this, {
+                    format: () => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
+                });
+            }
+        },
     },
     Gio: {
         icon_new_for_string: chemin => chemin,
@@ -102,7 +118,7 @@ const contexte = {
     Shell: {BlurEffect: class { constructor(options) { Object.assign(this, options); } }, BlurMode: {ACTOR: 0}},
     St: {
         Icon: Acteur, Label: Acteur, ScrollView: Acteur, BoxLayout: Acteur,
-        Widget: Acteur, Button: Acteur, PolicyType: {NEVER: 0, AUTOMATIC: 1},
+        Widget: Acteur, Button: Acteur, Entry: Acteur, PolicyType: {NEVER: 0, AUTOMATIC: 1},
         ThemeContext: {get_for_stage: () => ({scale_factor: 1})},
     },
     Extension: class {
@@ -145,6 +161,28 @@ const source = fs.readFileSync('extension.js', 'utf8')
     .replace(/^import .*;$/gm, '')
     .replace('export default class NasaApod', 'globalThis.NasaApod = class NasaApod');
 vm.runInNewContext(source, contexte);
+
+test('calendrier et saisie appliquent la date choisie', () => {
+    const extension = new contexte.NasaApod();
+    extension._bouton = new BoutonPanel();
+    extension._etat = {courante: null, favoris: Array(10).fill(null)};
+    const actions = [];
+    extension._executer = (...action) => actions.push(action);
+    extension._construireMenu();
+    const dates = extension._bouton.menu.elements.find(element => element.label.text === 'Choisir une date');
+    const [saisie, bouton] = dates.menu.elements[0].enfants;
+    const calendrier = dates.menu.elements[1].enfants[0];
+    calendrier.setDate(new Date(1995, 5, 16, 12));
+    assert.equal(saisie.get_text(), '1995-06-16');
+    bouton.signaux.clicked();
+    assert.deepEqual(actions, [['date', '1995-06-16']]);
+    saisie.set_text('2000-02-29');
+    saisie.signaux['texte:activate']();
+    assert.equal(calendrier.date.getFullYear(), 2000);
+    saisie.set_text('2000-02-30');
+    saisie.signaux['texte:activate']();
+    assert.equal(calendrier.date.getDate(), 29);
+});
 
 test('favoris accessibles sans sous-menu imbriqué', () => {
     const extension = new contexte.NasaApod();
@@ -290,6 +328,10 @@ test('connexion vérifie puis réapplique la photo conservée', () => {
     extension._executer('mode', 'wallpaper');
     processus[2].terminer({...etat, mode: 'wallpaper'});
     assert.equal(appliquees[1][1], 'wallpaper');
+    extension._executer('date', '1995-06-16');
+    assert.deepEqual(Array.from(processus[3].argumentsProgramme.slice(-2)), ['date', '1995-06-16']);
+    processus[3].terminer(etat);
+    assert.equal(appliquees.length, 3);
 });
 
 test('chargement manuel garde le menu ouvert et rétablit les commandes', () => {
