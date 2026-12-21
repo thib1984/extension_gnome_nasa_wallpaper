@@ -11,7 +11,12 @@ class Acteur {
         this.clutter_text = {};
     }
 
-    add_child(enfant) { this.enfants.push(enfant); }
+    add_child(enfant) { this.enfants.push(enfant); enfant.parent = this; }
+    set_child_above_sibling(enfant, frere) {
+        this.enfants.splice(this.enfants.indexOf(enfant), 1);
+        const indice = frere ? this.enfants.indexOf(frere) + 1 : this.enfants.length;
+        this.enfants.splice(indice, 0, enfant);
+    }
     add_style_class_name() {}
     add_style_pseudo_class() {}
     add_effect(effet) { this.effet = effet; }
@@ -40,6 +45,7 @@ class Menu {
     }
     removeAll() { this.elements = []; }
     close() { this.isOpen = false; }
+    setSensitive(valeur) { this.sensitive = valeur; }
     connect() {}
 }
 
@@ -62,6 +68,10 @@ class Interrupteur extends ElementMenu {
 const processus = [];
 let minuteur;
 const contexte = {
+    Animation: {Spinner: class extends Acteur {
+        play() { this.enCours = true; }
+        stop() { this.enCours = false; }
+    }},
     Clutter: {Actor: Acteur, ActorAlign: {CENTER: 1}},
     GLib: {
         get_user_data_dir: () => '/donnees',
@@ -95,7 +105,13 @@ const contexte = {
         Widget: Acteur, Button: Acteur, PolicyType: {NEVER: 0, AUTOMATIC: 1},
         ThemeContext: {get_for_stage: () => ({scale_factor: 1})},
     },
-    Extension: class {},
+    Extension: class {
+        metadata = {name: 'Fonds d’écran NASA APOD', version: 2};
+    },
+    ajouterInfobulle(_extension, bouton) {
+        bouton.connect('notify::hover', () => {});
+    },
+    ajouterVersion(_extension, menu) { menu.addAction('Version', () => {}); },
     global: {
         window_group: {
             add_child() {},
@@ -110,7 +126,7 @@ const contexte = {
             connect() { return 1; },
             primaryMonitor: {x: 0, y: 0, width: 1280, height: 800},
             monitors: [{x: 0, y: 0, width: 1280, height: 800}],
-            _backgroundGroup: {},
+            _backgroundGroup: new Acteur(),
             findMonitorForActor: () => ({x: 0, y: 0, width: 1280, height: 800}),
         },
     },
@@ -150,7 +166,7 @@ test('favoris accessibles sans sous-menu imbriqué', () => {
     assert.deepEqual(actions, [['sauver', '1'], ['charger', '2'], ['sauver', '2'], ['effacer', '2']]);
 });
 
-test('seul le survol du bouton i affiche la légende', () => {
+test('le survol du bouton i affiche la légende', () => {
     const extension = new contexte.NasaApod();
     extension.path = '/extension';
     extension._executer = () => {};
@@ -158,7 +174,7 @@ test('seul le survol du bouton i affiche la légende', () => {
     assert.equal(extension._bouton.enfants[0].gicon, '/extension/fusee-symbolic.svg');
     const legende = 'L'.repeat(1000);
     extension._etat = {courante: {titre: 'Photo', date: '2026-12-21', legende, credits: 'NASA'}};
-    assert.equal(extension._bouton.signaux['notify::hover'], undefined);
+    assert.equal(typeof extension._bouton.signaux['notify::hover'], 'function');
     assert.equal(extension._bouton.menu.elements.some(element => element.label.text === 'Légende et crédits'), false);
     assert.deepEqual(extension._infoFond.position, [1240, 760]);
     extension._infoFond.hover = true;
@@ -186,6 +202,13 @@ test('mode choisi dans le menu et appliqué au fond', () => {
     assert.deepEqual(actions, [['mode', 'scaled']]);
     const automatique = extension._bouton.menu.elements.find(element => element.label.text === 'Actualisation automatique');
     const info = extension._bouton.menu.elements.find(element => element.label.text === 'Afficher le bouton d’information');
+    const elements = extension._bouton.menu.elements;
+    assert.equal(elements.at(-1).label.text, 'Version');
+    const favoris = elements.find(element => element.label.text === 'Favoris — 10 emplacements');
+    assert.ok(elements.indexOf(automatique) < elements.indexOf(modes));
+    assert.ok(elements.indexOf(info) < elements.indexOf(modes));
+    assert.ok(elements.indexOf(modes) < elements.indexOf(favoris));
+    assert.equal(elements.some(element => element.label.text === 'Ouvrir la page NASA'), false);
     automatique.signaux.toggled(automatique, false);
     info.signaux.toggled(info, false);
     assert.deepEqual(actions.slice(1), [['actualisation_auto', 'false'], ['afficher_info', 'false']]);
@@ -209,6 +232,8 @@ test('fond flouté adapté à chaque écran puis supprimé au changement de mode
     const extension = new contexte.NasaApod();
     extension._dossier = '/donnees';
     extension._fondsFloutes = [];
+    extension._infoFond = new Acteur();
+    contexte.Main.layoutManager._backgroundGroup.add_child(extension._infoFond);
     contexte.Gio.File = {new_for_path: () => ({query_exists: () => true, get_uri: () => 'file:///photo.jpg'})};
     const parametres = [];
     extension._fond = {
@@ -221,6 +246,9 @@ test('fond flouté adapté à chaque écran puis supprimé au changement de mode
         extension._appliquer({fichier: 'photo.jpg'}, 'blurred');
         assert.equal(extension._fondsFloutes.length, 2);
         const [premier, second] = extension._fondsFloutes;
+        assert.equal(premier.parent, contexte.Main.layoutManager._backgroundGroup);
+        assert.equal(second.parent, contexte.Main.layoutManager._backgroundGroup);
+        assert.equal(contexte.Main.layoutManager._backgroundGroup.enfants.at(-1), extension._infoFond);
         assert.equal(second.x, 1280);
         assert.equal(second.enfants[0].width, 1920);
         assert.match(premier.enfants[0].style, /background-size: cover/);
@@ -245,10 +273,13 @@ test('connexion vérifie puis réapplique la photo conservée', () => {
     extension._bouton = new BoutonPanel();
     extension._infoFond = new Acteur();
     extension._cacherInfobulle = () => {};
-    extension._construireMenu = () => {};
+    extension._construireMenu();
     const appliquees = [];
     extension._appliquer = (photo, mode) => appliquees.push([photo, mode]);
-    const etat = {courante: {fichier: 'photo.jpg'}, mode: 'stretched', actualisation_auto: true, afficher_info: true};
+    const etat = {
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null),
+        mode: 'stretched', actualisation_auto: true, afficher_info: true,
+    };
     extension._executer('etat');
     processus[0].terminer(etat);
     assert.equal(processus[1].argumentsProgramme.at(-1), 'actualiser');
@@ -259,6 +290,43 @@ test('connexion vérifie puis réapplique la photo conservée', () => {
     extension._executer('mode', 'wallpaper');
     processus[2].terminer({...etat, mode: 'wallpaper'});
     assert.equal(appliquees[1][1], 'wallpaper');
+});
+
+test('chargement manuel garde le menu ouvert et rétablit les commandes', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    extension._dossier = '/donnees';
+    extension._bouton = new BoutonPanel();
+    extension._infoFond = new Acteur();
+    extension._cacherInfobulle = () => {};
+    extension._appliquer = () => {};
+    extension._etat = {courante: null, favoris: Array(10).fill(null)};
+    extension._construireMenu();
+    extension._bouton.menu.isOpen = true;
+    const action = extension._bouton.menu.elements.find(element => element.label.text === 'Dernière photo');
+    action.activate();
+    assert.equal(extension._bouton.menu.isOpen, true);
+    assert.equal(extension._bouton.menu.sensitive, false);
+    assert.equal(extension._chargement.visible, true);
+    assert.equal(extension._spinner.enCours, true);
+    processus[0].terminer({
+        courante: {titre: 'Photo', fichier: 'photo.jpg'}, favoris: Array(10).fill(null),
+        mode: 'scaled', actualisation_auto: false, afficher_info: true,
+    });
+    assert.equal(extension._bouton.menu.isOpen, true);
+    assert.equal(extension._bouton.menu.sensitive, true);
+    assert.equal(extension._chargement.visible, false);
+
+    const aleatoire = extension._bouton.menu.elements.find(
+        element => element.label.text === 'Photo aléatoire (100 dernières)');
+    aleatoire.activate();
+    assert.equal(processus[1].argumentsProgramme.at(-1), 'aleatoire');
+    assert.equal(extension._bouton.menu.isOpen, true);
+    processus[1].get_successful = () => false;
+    processus[1].terminer({});
+    assert.equal(extension._bouton.menu.sensitive, true);
+    assert.equal(extension._chargement.visible, false);
 });
 
 test('options désactivées persistent au démarrage et arrêtent le minuteur', () => {

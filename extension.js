@@ -6,9 +6,12 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Animation from 'resource:///org/gnome/shell/ui/animation.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+
+import {ajouterInfobulle, ajouterVersion} from './informations.js';
 
 export default class NasaApod extends Extension {
     enable() {
@@ -17,12 +20,13 @@ export default class NasaApod extends Extension {
         this._etat = null;
         this._occupe = false;
         this._fondsFloutes = [];
-        this._bouton = new PanelMenu.Button(0.0, 'NASA APOD');
+        this._bouton = new PanelMenu.Button(0.0, this.metadata.name);
         this._bouton.add_child(new St.Icon({
             gicon: Gio.icon_new_for_string(GLib.build_filenamev([this.path, 'fusee-symbolic.svg'])),
             style_class: 'system-status-icon',
         }));
         Main.panel.addToStatusArea(this.uuid, this._bouton);
+        ajouterInfobulle(this, this._bouton);
         this._infobulle = new St.Label({
             style_class: 'nasa-apod-infobulle',
             visible: false,
@@ -39,8 +43,7 @@ export default class NasaApod extends Extension {
             can_focus: true,
             visible: false,
         });
-        global.window_group.add_child(this._infoFond);
-        global.window_group.set_child_above_sibling(this._infoFond, Main.layoutManager._backgroundGroup);
+        Main.layoutManager._backgroundGroup.add_child(this._infoFond);
         this._positionnerInfoFond();
         this._moniteursSignal = Main.layoutManager.connect('monitors-changed', () => {
             this._positionnerInfoFond();
@@ -112,18 +115,19 @@ export default class NasaApod extends Extension {
             this._etat?.courante?.titre ?? 'NASA APOD', {reactive: false});
         titre.label.add_style_class_name('nasa-apod-titre');
         menu.addMenuItem(titre);
-        menu.addAction('Dernière photo', () => this._executer('jour'));
-        menu.addAction('Photo aléatoire (100 dernières)', () => this._executer('aleatoire'));
-        const modes = new PopupMenu.PopupSubMenuMenuItem('Affichage du fond');
-        for (const [libelle, mode] of [
-            ['Étiré', 'stretched'], ['Original', 'centered'],
-            ['Adapté', 'scaled'], ['Adapté flouté', 'blurred'], ['Mosaïque', 'wallpaper'],
+        for (const [libelle, action] of [
+            ['Dernière photo', 'jour'],
+            ['Photo aléatoire (100 dernières)', 'aleatoire'],
         ]) {
-            const element = modes.menu.addAction(libelle, () => this._executer('mode', mode));
-            element.setOrnament((this._etat?.mode ?? 'stretched') === mode
-                ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
+            const element = new PopupMenu.PopupMenuItem(libelle);
+            element.activate = () => this._executer(action);
+            menu.addMenuItem(element);
         }
-        menu.addMenuItem(modes);
+        this._chargement = new PopupMenu.PopupMenuItem('Chargement de l’image…', {reactive: false});
+        this._spinner = new Animation.Spinner(16);
+        this._chargement.add_child(this._spinner);
+        this._chargement.hide();
+        menu.addMenuItem(this._chargement);
         for (const [libelle, option] of [
             ['Actualisation automatique', 'actualisation_auto'],
             ['Afficher le bouton d’information', 'afficher_info'],
@@ -134,16 +138,16 @@ export default class NasaApod extends Extension {
                 this._executer(option, String(actif)));
             menu.addMenuItem(interrupteur);
         }
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const source = menu.addAction('Ouvrir la page NASA', () => {
-            try {
-                Gio.AppInfo.launch_default_for_uri(this._etat.courante.page, null);
-            } catch (erreur) {
-                Main.notifyError('NASA APOD', erreur.message);
-            }
-        });
-        source.setSensitive(Boolean(this._etat?.courante));
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const modes = new PopupMenu.PopupSubMenuMenuItem('Affichage du fond');
+        for (const [libelle, mode] of [
+            ['Étiré', 'stretched'], ['Original', 'centered'],
+            ['Adapté', 'scaled'], ['Adapté flouté', 'blurred'], ['Mosaïque', 'wallpaper'],
+        ]) {
+            const element = modes.menu.addAction(libelle, () => this._executer('mode', mode));
+            element.setOrnament((this._etat?.mode ?? 'stretched') === mode
+                ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
+        }
+        menu.addMenuItem(modes);
         const favoris = new PopupMenu.PopupSubMenuMenuItem('Favoris — 10 emplacements');
         for (let indice = 0; indice < 10; indice++) {
             const photo = this._etat?.favoris[indice];
@@ -176,6 +180,7 @@ export default class NasaApod extends Extension {
             favoris.menu.addMenuItem(emplacement);
         }
         menu.addMenuItem(favoris);
+        ajouterVersion(this, menu);
         this._bouton.accessible_name = this._etat?.courante
             ? `NASA APOD : ${this._etat.courante.titre}`
             : 'NASA APOD';
@@ -240,9 +245,10 @@ export default class NasaApod extends Extension {
                         }));
                     conteneur.add_child(image);
                 }
-                global.window_group.add_child(conteneur);
-                global.window_group.set_child_above_sibling(conteneur, Main.layoutManager._backgroundGroup);
+                Main.layoutManager._backgroundGroup.add_child(conteneur);
             }
+            if (this._infoFond)
+                Main.layoutManager._backgroundGroup.set_child_above_sibling(this._infoFond, null);
         } catch (erreur) {
             for (const fond of fonds)
                 fond.destroy();
@@ -257,9 +263,11 @@ export default class NasaApod extends Extension {
             return;
         this._occupe = true;
         this._cacherInfobulle();
-        this._bouton.menu.close();
-        this._bouton.reactive = false;
-        this._bouton.can_focus = false;
+        this._bouton.menu.setSensitive(false);
+        this._chargement.label.text = ['jour', 'aleatoire', 'actualiser'].includes(action)
+            ? 'Chargement de l’image…' : 'Opération en cours…';
+        this._chargement.show();
+        this._spinner.play();
         this._bouton.accessible_name = 'NASA APOD : opération en cours';
         const annulation = new Gio.Cancellable();
         this._annulation = annulation;
@@ -303,8 +311,8 @@ export default class NasaApod extends Extension {
                         this._processus = null;
                         this._annulation = null;
                         this._occupe = false;
-                        this._bouton.reactive = true;
-                        this._bouton.can_focus = true;
+                        this._spinner.stop();
+                        this._bouton.menu.setSensitive(true);
                         this._construireMenu();
                         if (actualiser)
                             this._executer('actualiser', null, true);
@@ -315,8 +323,8 @@ export default class NasaApod extends Extension {
             this._occupe = false;
             this._annulation = null;
             this._processus = null;
-            this._bouton.reactive = true;
-            this._bouton.can_focus = true;
+            this._spinner.stop();
+            this._bouton.menu.setSensitive(true);
             this._construireMenu();
             console.error(`[NASA APOD] ${erreur.message}`);
             Main.notifyError('NASA APOD', erreur.message);

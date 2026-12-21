@@ -1,4 +1,4 @@
-# NASA APOD pour GNOME
+# Fonds d’écran NASA APOD
 
 Extension pour **GNOME Shell 46**, version détectée sur cette machine.
 Python 3, ses liaisons GObject (`python3-gi`) et les outils `bash`,
@@ -6,10 +6,13 @@ Python 3, ses liaisons GObject (`python3-gi`) et les outils `bash`,
 
 ## Installation
 
-Depuis ce dossier :
+Depuis un terminal dans votre session GNOME, clonez le dépôt puis lancez
+l'installation :
 
-```bash
-bash install.sh
+```sh
+git clone https://github.com/thib1984/extension_gnome_nasa_wallpaper.git
+cd extension_gnome_nasa_wallpaper
+./install.sh
 ```
 
 Fermez puis rouvrez votre session GNOME, puis activez l'extension :
@@ -21,6 +24,18 @@ gnome-extensions enable nasa-apod@local
 Sous Wayland, `Alt+F2`, `r` ne redémarre pas GNOME Shell.
 Le script produit aussi le paquet installable :
 `dist/nasa-apod@local.shell-extension.zip`. Il ne nécessite ni `make` ni `sudo`.
+Il installe l'extension pour votre compte et conserve vos données.
+
+### Mise à jour
+
+Depuis le dossier du dépôt :
+
+```sh
+git pull
+./install.sh
+```
+
+Fermez puis rouvrez votre session et réactivez l'extension si nécessaire.
 
 ## Utilisation
 
@@ -41,6 +56,9 @@ Cliquez sur l'icône de fusée dans la barre supérieure :
   droite du bureau. Son survol affiche la légende et les crédits.
 - **Favoris — 10 emplacements** : chaque emplacement permet de sauver la photo
   actuelle, de l'appliquer sans réseau, de la remplacer ou de le vider.
+
+Survolez l'icône pour afficher le nom de l'extension ; la dernière entrée du
+menu affiche sa version et ouvre le dépôt GitHub.
 
 Le mode d'affichage et les interrupteurs sont conservés entre les sessions.
 
@@ -91,6 +109,7 @@ de leur auteur, leur présence sur NASA ne les place pas toutes dans le domaine 
 ```bash
 python3 -m unittest discover -s tests -v
 node --test tests/test_extension.cjs
+node tests/informations.test.cjs
 gnome-extensions disable nasa-apod@local
 ```
 

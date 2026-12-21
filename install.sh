@@ -16,7 +16,8 @@ if ! python3 -c 'from gi.repository import Gio' >/dev/null 2>&1; then
 fi
 
 mkdir -p dist
-gnome-extensions pack --force --extra-source=apod.py --extra-source=fusee-symbolic.svg --out-dir=dist .
+gnome-extensions pack --force --extra-source=apod.py --extra-source=fusee-symbolic.svg \
+    --extra-source=informations.js --out-dir=dist .
 gnome-extensions install --force dist/nasa-apod@local.shell-extension.zip
 
 printf '\nInstallation terminée. Fermez puis rouvrez la session GNOME.\n'
