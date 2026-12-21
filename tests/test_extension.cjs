@@ -12,6 +12,7 @@ class Acteur {
     }
 
     add_child(enfant) { this.enfants.push(enfant); enfant.parent = this; }
+    insert_child_at_index(enfant, indice) { this.enfants.splice(indice, 0, enfant); enfant.parent = this; }
     set_child_above_sibling(enfant, frere) {
         this.enfants.splice(this.enfants.indexOf(enfant), 1);
         const indice = frere ? this.enfants.indexOf(frere) + 1 : this.enfants.length;
@@ -87,9 +88,22 @@ const contexte = {
     Calendar: {
         EventSourceBase: class {},
         Calendar: class extends Acteur {
+            constructor() {
+                super();
+                this._selectedDate = new Date(2026, 11, 21, 12);
+                this._headerFormat = '%B %Y';
+                this._buildHeader();
+            }
+            _buildHeader() {
+                this._topBox = new Acteur();
+                this._topBox.add_child(new Acteur());
+                this._topBox.add_child(new Acteur());
+                this._topBox.add_child(new Acteur());
+            }
             setEventSource(source) { this.source = source; }
             setDate(date) {
                 this.date = date;
+                this._selectedDate = date;
                 this.signaux['selected-date-changed'](this, {
                     format: () => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
                 });
@@ -182,18 +196,21 @@ test('calendrier et saisie appliquent la date choisie', () => {
     saisie.set_text('2000-02-30');
     saisie.signaux['texte:activate']();
     assert.equal(calendrier.date.getDate(), 29);
-    const annees = dates.menu.elements[2];
-    assert.equal(annees.label.text, 'Année : 2000');
-    annees.menu.elements.find(element => element.label.text === '1999').action();
+    const [precedent, , , , suivant] = calendrier._topBox.enfants;
+    assert.equal(precedent.accessible_name, 'Année précédente');
+    assert.equal(suivant.accessible_name, 'Année suivante');
+    assert.equal(calendrier._headerFormatWithoutYear, calendrier._headerFormat);
+    precedent.signaux.clicked();
     assert.equal(saisie.get_text(), '1999-02-28');
-    assert.equal(annees.label.text, 'Année : 1999');
     bouton.signaux.clicked();
     assert.deepEqual(actions.at(-1), ['date', '1999-02-28']);
-    annees.menu.elements.find(element => element.label.text === '1995').action();
-    assert.equal(calendrier.date.getFullYear(), 1995);
+    suivant.signaux.clicked();
+    assert.equal(saisie.get_text(), '2000-02-28');
+    calendrier._buildHeader();
+    assert.equal(calendrier._topBox.enfants[0].accessible_name, 'Année précédente');
 });
 
-test('date en première ligne et mode de recherche sélectionné', () => {
+test('titre et date sur la première ligne, actualisation sur la deuxième', () => {
     const extension = new contexte.NasaApod();
     extension._bouton = new BoutonPanel();
     extension._etat = {
@@ -204,8 +221,8 @@ test('date en première ligne et mode de recherche sélectionné', () => {
     extension._executer = (...action) => actions.push(action);
     extension._construireMenu();
     const elements = extension._bouton.menu.elements;
-    assert.equal(elements[0].label.text, '1995-06-16');
-    assert.equal(elements[1].label.text, 'Photo');
+    assert.equal(elements[0].label.text, 'Photo (1995-06-16)');
+    assert.equal(elements[1].label.text, 'Actualiser');
     const derniere = elements.find(element => element.label.text === 'Dernière photo');
     const aleatoire = elements.find(element => element.label.text === 'Photo aléatoire (tout l’historique)');
     assert.equal(derniere.ornement, 0);

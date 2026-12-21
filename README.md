@@ -52,7 +52,7 @@ Cliquez sur l'icône de fusée dans la barre supérieure :
 - **Choisir une date** : sélectionnez une date dans le calendrier ou saisissez-la
   au format `AAAA-MM-JJ`, puis cliquez sur **Appliquer**. Les archives commencent
   le 16 juin 1995 ; la touche Entrée dans le champ déplace le calendrier.
-  Le sélecteur **Année** permet de changer d'année directement ; les week-ends
+  Les boutons « et » dans l'en-tête changent directement l'année ; les week-ends
   restent affichés sans grisage.
 - **Affichage du fond** : étiré (par défaut), original centré à sa taille
   réelle, adapté sans déformation, adapté avec bords floutés ou mosaïque à
@@ -68,7 +68,7 @@ Cliquez sur l'icône de fusée dans la barre supérieure :
 Survolez l'icône pour afficher le nom de l'extension ; la dernière entrée du
 menu affiche sa version et ouvre le dépôt GitHub.
 
-La première ligne du menu affiche la date de la photo actuelle.
+La première ligne du menu affiche le titre et la date de la photo actuelle.
 Les modes de recherche et d'affichage et les interrupteurs sont conservés
 entre les sessions. Un point indique le mode de recherche sélectionné.
 
