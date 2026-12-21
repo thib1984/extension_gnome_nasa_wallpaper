@@ -1,0 +1,350 @@
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+
+export default class NasaApod extends Extension {
+    enable() {
+        this._dossier = GLib.build_filenamev([GLib.get_user_data_dir(), 'nasa-apod']);
+        this._fond = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
+        this._etat = null;
+        this._occupe = false;
+        this._fondsFloutes = [];
+        this._bouton = new PanelMenu.Button(0.0, 'NASA APOD');
+        this._bouton.add_child(new St.Icon({
+            gicon: Gio.icon_new_for_string(GLib.build_filenamev([this.path, 'fusee-symbolic.svg'])),
+            style_class: 'system-status-icon',
+        }));
+        Main.panel.addToStatusArea(this.uuid, this._bouton);
+        this._infobulle = new St.Label({
+            style_class: 'nasa-apod-infobulle',
+            visible: false,
+            reactive: false,
+        });
+        this._infobulle.clutter_text.line_wrap = true;
+        this._infobulle.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        Main.layoutManager.addChrome(this._infobulle);
+        this._infoFond = new St.Button({
+            label: 'i',
+            style_class: 'nasa-apod-info-fond',
+            accessible_name: 'Informations sur le fond NASA APOD',
+            reactive: true,
+            can_focus: true,
+            visible: false,
+        });
+        global.window_group.add_child(this._infoFond);
+        global.window_group.set_child_above_sibling(this._infoFond, Main.layoutManager._backgroundGroup);
+        this._positionnerInfoFond();
+        this._moniteursSignal = Main.layoutManager.connect('monitors-changed', () => {
+            this._positionnerInfoFond();
+            if (this._etat?.mode === 'blurred' && this._etat.courante) {
+                try {
+                    this._afficherFondFloute(this._etat.courante);
+                } catch (erreur) {
+                    console.error(`[NASA APOD] ${erreur.message}`);
+                    Main.notifyError('NASA APOD', erreur.message);
+                }
+            }
+        });
+        this._infoFond.connect('notify::hover', () => {
+            if (this._infoFond.hover)
+                this._montrerInfobulle(this._infoFond);
+            else
+                this._cacherInfobulle();
+        });
+        this._infoFond.connect('key-focus-in', () => this._montrerInfobulle(this._infoFond));
+        this._infoFond.connect('key-focus-out', () => this._cacherInfobulle());
+        this._bouton.menu.connect('open-state-changed', () => this._cacherInfobulle());
+        this._construireMenu();
+        this._executer('etat');
+        this._minuteur = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3600, () => {
+            if (this._etat?.actualisation_auto)
+                this._executer('actualiser');
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _informations() {
+        const photo = this._etat?.courante;
+        if (!photo)
+            return 'NASA APOD — aucune photo chargée.';
+        return `${photo.titre}\n${photo.date}\n\n${photo.legende}\n\nCrédits : ${photo.credits || 'voir la page NASA'}`;
+    }
+
+    _positionnerInfoFond() {
+        const moniteur = Main.layoutManager.primaryMonitor;
+        if (moniteur)
+            this._infoFond.set_position(moniteur.x + moniteur.width - 40,
+                moniteur.y + moniteur.height - 40);
+    }
+
+    _montrerInfobulle(ancre) {
+        this._infobulle.text = this._informations();
+        const moniteur = Main.layoutManager.findMonitorForActor(ancre)
+            ?? Main.layoutManager.primaryMonitor;
+        if (!moniteur)
+            return;
+        this._infobulle.width = Math.min(480, moniteur.width - 24);
+        this._infobulle.show();
+        const [x, y] = ancre.get_transformed_position();
+        const [, hauteur] = this._infobulle.get_preferred_height(this._infobulle.width);
+        this._infobulle.set_position(
+            Math.max(moniteur.x + 12, Math.min(x, moniteur.x + moniteur.width - this._infobulle.width - 12)),
+            Math.max(moniteur.y + 12, Math.min(y - hauteur - 8,
+                moniteur.y + moniteur.height - hauteur - 12)));
+    }
+
+    _cacherInfobulle() {
+        this._infobulle?.hide();
+    }
+
+    _construireMenu() {
+        const menu = this._bouton.menu;
+        menu.removeAll();
+        const titre = new PopupMenu.PopupMenuItem(
+            this._etat?.courante?.titre ?? 'NASA APOD', {reactive: false});
+        titre.label.add_style_class_name('nasa-apod-titre');
+        menu.addMenuItem(titre);
+        menu.addAction('Dernière photo', () => this._executer('jour'));
+        menu.addAction('Photo aléatoire (100 dernières)', () => this._executer('aleatoire'));
+        const modes = new PopupMenu.PopupSubMenuMenuItem('Affichage du fond');
+        for (const [libelle, mode] of [
+            ['Étiré', 'stretched'], ['Original', 'centered'],
+            ['Adapté', 'scaled'], ['Adapté flouté', 'blurred'], ['Mosaïque', 'wallpaper'],
+        ]) {
+            const element = modes.menu.addAction(libelle, () => this._executer('mode', mode));
+            element.setOrnament((this._etat?.mode ?? 'stretched') === mode
+                ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
+        }
+        menu.addMenuItem(modes);
+        for (const [libelle, option] of [
+            ['Actualisation automatique', 'actualisation_auto'],
+            ['Afficher le bouton d’information', 'afficher_info'],
+        ]) {
+            const interrupteur = new PopupMenu.PopupSwitchMenuItem(
+                libelle, this._etat?.[option] ?? true);
+            interrupteur.connect('toggled', (_interrupteur, actif) =>
+                this._executer(option, String(actif)));
+            menu.addMenuItem(interrupteur);
+        }
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const source = menu.addAction('Ouvrir la page NASA', () => {
+            try {
+                Gio.AppInfo.launch_default_for_uri(this._etat.courante.page, null);
+            } catch (erreur) {
+                Main.notifyError('NASA APOD', erreur.message);
+            }
+        });
+        source.setSensitive(Boolean(this._etat?.courante));
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const favoris = new PopupMenu.PopupSubMenuMenuItem('Favoris — 10 emplacements');
+        for (let indice = 0; indice < 10; indice++) {
+            const photo = this._etat?.favoris[indice];
+            const emplacement = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+            const titreFavori = new St.Label({
+                text: `${indice + 1}. ${photo?.titre ?? 'Emplacement vide'}`,
+                style_class: 'nasa-apod-favori-titre',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            titreFavori.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            emplacement.add_child(titreFavori);
+            for (const [libelle, action, disponible] of [
+                ['Appliquer', 'charger', Boolean(photo)],
+                [photo ? 'Remplacer' : 'Sauver', 'sauver', Boolean(this._etat?.courante)],
+                ['Vider', 'effacer', Boolean(photo)],
+            ]) {
+                const bouton = new St.Button({
+                    label: libelle,
+                    style_class: 'button nasa-apod-action',
+                    reactive: disponible,
+                    can_focus: disponible,
+                    accessible_name: `${libelle}, emplacement ${indice + 1}`,
+                });
+                if (!disponible)
+                    bouton.add_style_pseudo_class('insensitive');
+                bouton.connect('clicked', () => this._executer(action, `${indice + 1}`));
+                emplacement.add_child(bouton);
+            }
+            favoris.menu.addMenuItem(emplacement);
+        }
+        menu.addMenuItem(favoris);
+        this._bouton.accessible_name = this._etat?.courante
+            ? `NASA APOD : ${this._etat.courante.titre}`
+            : 'NASA APOD';
+    }
+
+    _appliquer(photo, mode) {
+        const fichier = Gio.File.new_for_path(GLib.build_filenamev([this._dossier, photo.fichier]));
+        if (!fichier.query_exists(null))
+            throw new Error('Image locale introuvable.');
+        if (mode === 'blurred')
+            this._afficherFondFloute(photo);
+        this._fond.delay();
+        try {
+            for (const cle of ['picture-uri', 'picture-uri-dark']) {
+                if (!this._fond.set_string(cle, fichier.get_uri()))
+                    throw new Error(`Impossible de modifier ${cle}.`);
+            }
+            if (!this._fond.set_string('picture-options', mode === 'blurred' ? 'scaled' : mode))
+                throw new Error('Impossible de modifier le mode du fond d’écran.');
+            this._fond.apply();
+            if (mode !== 'blurred')
+                this._supprimerFondsFloutes();
+        } catch (erreur) {
+            if (mode === 'blurred')
+                this._supprimerFondsFloutes();
+            this._fond.revert();
+            throw erreur;
+        }
+    }
+
+    _supprimerFondsFloutes() {
+        for (const fond of this._fondsFloutes)
+            fond.destroy();
+        this._fondsFloutes = [];
+    }
+
+    _afficherFondFloute(photo) {
+        const fichier = Gio.File.new_for_path(GLib.build_filenamev([this._dossier, photo.fichier]));
+        if (!fichier.query_exists(null))
+            throw new Error('Image locale introuvable.');
+        const uri = fichier.get_uri();
+        const fonds = [];
+        try {
+            for (const moniteur of Main.layoutManager.monitors) {
+                const conteneur = new Clutter.Actor({
+                    x: moniteur.x, y: moniteur.y,
+                    width: moniteur.width, height: moniteur.height,
+                    clip_to_allocation: true,
+                });
+                fonds.push(conteneur);
+                for (const taille of ['cover', 'contain']) {
+                    const image = new St.Widget({
+                        width: moniteur.width,
+                        height: moniteur.height,
+                        style: `background-image: url("${uri}"); background-size: ${taille};`,
+                    });
+                    if (taille === 'cover')
+                        image.add_effect(new Shell.BlurEffect({
+                            radius: 30 * St.ThemeContext.get_for_stage(global.stage).scale_factor,
+                            brightness: 1,
+                            mode: Shell.BlurMode.ACTOR,
+                        }));
+                    conteneur.add_child(image);
+                }
+                global.window_group.add_child(conteneur);
+                global.window_group.set_child_above_sibling(conteneur, Main.layoutManager._backgroundGroup);
+            }
+        } catch (erreur) {
+            for (const fond of fonds)
+                fond.destroy();
+            throw erreur;
+        }
+        this._supprimerFondsFloutes();
+        this._fondsFloutes = fonds;
+    }
+
+    _executer(action, valeur = null, appliquerAuDemarrage = false) {
+        if (this._occupe)
+            return;
+        this._occupe = true;
+        this._cacherInfobulle();
+        this._bouton.menu.close();
+        this._bouton.reactive = false;
+        this._bouton.can_focus = false;
+        this._bouton.accessible_name = 'NASA APOD : opération en cours';
+        const annulation = new Gio.Cancellable();
+        this._annulation = annulation;
+        try {
+            const argumentsProgramme = [
+                'python3', GLib.build_filenamev([this.path, 'apod.py']),
+                '--dossier', this._dossier, action,
+            ];
+            if (valeur !== null)
+                argumentsProgramme.push(valeur);
+            this._processus = Gio.Subprocess.new(argumentsProgramme,
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+            this._processus.communicate_utf8_async(null, annulation, (processus, resultat) => {
+                let actualiser = false;
+                try {
+                    const [, sortie, erreur] = processus.communicate_utf8_finish(resultat);
+                    if (this._annulation !== annulation)
+                        return;
+                    if (!processus.get_successful())
+                        throw new Error(erreur.trim() || 'Le service APOD a échoué.');
+                    const etat = JSON.parse(sortie);
+                    actualiser = (action === 'etat' || action === 'actualisation_auto')
+                        && etat.actualisation_auto;
+                    const fichierPrecedent = this._etat?.courante?.fichier;
+                    this._etat = etat;
+                    this._infoFond.visible = etat.afficher_info;
+                    if (etat.courante && ((action === 'etat'
+                        && (!etat.actualisation_auto || etat.mode === 'blurred'))
+                        || (action !== 'etat' && (
+                        etat.courante.fichier !== fichierPrecedent
+                        || appliquerAuDemarrage
+                        || ['jour', 'aleatoire', 'charger', 'mode'].includes(action)))))
+                        this._appliquer(etat.courante, etat.mode);
+                } catch (erreur) {
+                    if (!annulation.is_cancelled() && this._annulation === annulation) {
+                        console.error(`[NASA APOD] ${erreur.message}`);
+                        Main.notifyError('NASA APOD', erreur.message);
+                    }
+                } finally {
+                    if (this._annulation === annulation) {
+                        this._processus = null;
+                        this._annulation = null;
+                        this._occupe = false;
+                        this._bouton.reactive = true;
+                        this._bouton.can_focus = true;
+                        this._construireMenu();
+                        if (actualiser)
+                            this._executer('actualiser', null, true);
+                    }
+                }
+            });
+        } catch (erreur) {
+            this._occupe = false;
+            this._annulation = null;
+            this._processus = null;
+            this._bouton.reactive = true;
+            this._bouton.can_focus = true;
+            this._construireMenu();
+            console.error(`[NASA APOD] ${erreur.message}`);
+            Main.notifyError('NASA APOD', erreur.message);
+        }
+    }
+
+    disable() {
+        if (this._minuteur) {
+            GLib.Source.remove(this._minuteur);
+            this._minuteur = 0;
+        }
+        this._cacherInfobulle();
+        this._annulation?.cancel();
+        this._annulation = null;
+        this._processus?.force_exit();
+        this._processus = null;
+        this._occupe = false;
+        if (this._moniteursSignal)
+            Main.layoutManager.disconnect(this._moniteursSignal);
+        this._moniteursSignal = 0;
+        this._infoFond?.destroy();
+        this._infoFond = null;
+        this._supprimerFondsFloutes();
+        this._infobulle?.destroy();
+        this._infobulle = null;
+        this._bouton?.destroy();
+        this._bouton = null;
+        this._fond = null;
+        this._etat = null;
+    }
+}

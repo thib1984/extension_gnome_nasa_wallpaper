@@ -1,0 +1,7 @@
+{
+  "uuid": "nasa-apod@local",
+  "name": "NASA APOD",
+  "description": "Fond d'écran NASA APOD quotidien, bouton aléatoire, légende et dix favoris locaux.",
+  "shell-version": ["46"],
+  "version": 1
+}

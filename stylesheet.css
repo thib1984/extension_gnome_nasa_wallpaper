@@ -1,0 +1,36 @@
+.nasa-apod-infobulle {
+    background-color: rgba(25, 25, 30, 0.96);
+    color: #ffffff;
+    border-radius: 10px;
+    padding: 14px;
+    font-size: 0.95em;
+}
+
+.nasa-apod-info-fond {
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background-color: rgba(25, 25, 30, 0.75);
+    color: #ffffff;
+    font-weight: bold;
+    text-align: center;
+}
+
+.nasa-apod-info-fond:hover,
+.nasa-apod-info-fond:focus {
+    background-color: rgba(25, 25, 30, 0.96);
+}
+
+.nasa-apod-titre {
+    max-width: 420px;
+}
+
+.nasa-apod-favori-titre {
+    min-width: 100px;
+    max-width: 200px;
+}
+
+.nasa-apod-action {
+    margin-left: 6px;
+}
+

@@ -1,0 +1,319 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+const vm = require('node:vm');
+
+class Acteur {
+    constructor(proprietes = {}) {
+        Object.assign(this, proprietes);
+        this.enfants = [];
+        this.signaux = {};
+        this.clutter_text = {};
+    }
+
+    add_child(enfant) { this.enfants.push(enfant); }
+    add_style_class_name() {}
+    add_style_pseudo_class() {}
+    add_effect(effet) { this.effet = effet; }
+    destroy() { this.detruit = true; }
+    connect(signal, fonction) { this.signaux[signal] = fonction; }
+    setOrnament(valeur) { this.ornement = valeur; }
+    set_policy() {}
+    set_child(enfant) { this.add_child(enfant); }
+    setSensitive(valeur) { this.reactive = valeur; }
+    close() { this.isOpen = false; }
+    show() { this.visible = true; }
+    hide() { this.visible = false; }
+    get_transformed_position() { return [100, 20]; }
+    get_preferred_height() { return [100, 100]; }
+    set_position(x, y) { this.position = [x, y]; }
+}
+
+class Menu {
+    constructor() { this.elements = []; this.box = new Acteur(); }
+    addMenuItem(element) { this.elements.push(element); }
+    addAction(texte, fonction) {
+        const element = new ElementMenu(texte);
+        element.action = fonction;
+        this.addMenuItem(element);
+        return element;
+    }
+    removeAll() { this.elements = []; }
+    close() { this.isOpen = false; }
+    connect() {}
+}
+
+class ElementMenu extends Acteur {
+    constructor(texte) {
+        super(typeof texte === 'object' ? texte : {});
+        this.label = new Acteur({text: texte});
+        this.menu = new Menu();
+    }
+}
+
+class BoutonPanel extends Acteur {
+    constructor() { super({height: 20}); this.menu = new Menu(); }
+}
+
+class Interrupteur extends ElementMenu {
+    constructor(texte, actif) { super(texte); this.actif = actif; }
+}
+
+const processus = [];
+let minuteur;
+const contexte = {
+    Clutter: {Actor: Acteur, ActorAlign: {CENTER: 1}},
+    GLib: {
+        get_user_data_dir: () => '/donnees',
+        build_filenamev: parties => parties.join('/'),
+        timeout_add_seconds: (_priorite, _secondes, fonction) => { minuteur = fonction; return 1; },
+        PRIORITY_DEFAULT: 0,
+        SOURCE_CONTINUE: 1,
+    },
+    Gio: {
+        icon_new_for_string: chemin => chemin,
+        Settings: class {},
+        Cancellable: class { is_cancelled() { return false; } },
+        SubprocessFlags: {STDOUT_PIPE: 1, STDERR_PIPE: 2},
+        Subprocess: {new: argumentsProgramme => {
+            const instance = {
+                argumentsProgramme,
+                communicate_utf8_async(_entree, _annulation, fonction) {
+                    this.terminer = etat => fonction(this, etat);
+                },
+                communicate_utf8_finish: etat => [true, JSON.stringify(etat), ''],
+                get_successful: () => true,
+            };
+            processus.push(instance);
+            return instance;
+        }},
+    },
+    Pango: {WrapMode: {WORD_CHAR: 1}, EllipsizeMode: {NONE: 0, END: 1}},
+    Shell: {BlurEffect: class { constructor(options) { Object.assign(this, options); } }, BlurMode: {ACTOR: 0}},
+    St: {
+        Icon: Acteur, Label: Acteur, ScrollView: Acteur, BoxLayout: Acteur,
+        Widget: Acteur, Button: Acteur, PolicyType: {NEVER: 0, AUTOMATIC: 1},
+        ThemeContext: {get_for_stage: () => ({scale_factor: 1})},
+    },
+    Extension: class {},
+    global: {
+        window_group: {
+            add_child() {},
+            set_child_above_sibling() {},
+        },
+    },
+    Main: {
+        panel: {addToStatusArea() {}},
+        notifyError() {},
+        layoutManager: {
+            addChrome() {},
+            connect() { return 1; },
+            primaryMonitor: {x: 0, y: 0, width: 1280, height: 800},
+            monitors: [{x: 0, y: 0, width: 1280, height: 800}],
+            _backgroundGroup: {},
+            findMonitorForActor: () => ({x: 0, y: 0, width: 1280, height: 800}),
+        },
+    },
+    PanelMenu: {Button: BoutonPanel},
+    PopupMenu: {
+        PopupMenuItem: ElementMenu,
+        PopupBaseMenuItem: ElementMenu,
+        PopupSubMenuMenuItem: ElementMenu,
+        PopupSeparatorMenuItem: ElementMenu,
+        PopupSwitchMenuItem: Interrupteur,
+        Ornament: {NONE: 0, DOT: 1},
+    },
+    console,
+};
+const source = fs.readFileSync('extension.js', 'utf8')
+    .replace(/^import .*;$/gm, '')
+    .replace('export default class NasaApod', 'globalThis.NasaApod = class NasaApod');
+vm.runInNewContext(source, contexte);
+
+test('favoris accessibles sans sous-menu imbriqué', () => {
+    const extension = new contexte.NasaApod();
+    extension._bouton = new BoutonPanel();
+    extension._etat = {courante: {titre: 'Photo'}, favoris: [null, {titre: 'Favori'}, ...Array(8).fill(null)]};
+    const actions = [];
+    extension._executer = (...action) => actions.push(action);
+    extension._construireMenu();
+
+    const favoris = extension._bouton.menu.elements.find(element => element.label.text === 'Favoris — 10 emplacements');
+    assert.equal(favoris.menu.elements.length, 10);
+    const [vide, rempli] = favoris.menu.elements;
+    assert.deepEqual(vide.enfants.slice(1).map(bouton => bouton.reactive), [false, true, false]);
+    assert.deepEqual(rempli.enfants.slice(1).map(bouton => bouton.reactive), [true, true, true]);
+    vide.enfants[2].signaux.clicked();
+    rempli.enfants[1].signaux.clicked();
+    rempli.enfants[2].signaux.clicked();
+    rempli.enfants[3].signaux.clicked();
+    assert.deepEqual(actions, [['sauver', '1'], ['charger', '2'], ['sauver', '2'], ['effacer', '2']]);
+});
+
+test('seul le survol du bouton i affiche la légende', () => {
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    extension._executer = () => {};
+    extension.enable();
+    assert.equal(extension._bouton.enfants[0].gicon, '/extension/fusee-symbolic.svg');
+    const legende = 'L'.repeat(1000);
+    extension._etat = {courante: {titre: 'Photo', date: '2026-12-21', legende, credits: 'NASA'}};
+    assert.equal(extension._bouton.signaux['notify::hover'], undefined);
+    assert.equal(extension._bouton.menu.elements.some(element => element.label.text === 'Légende et crédits'), false);
+    assert.deepEqual(extension._infoFond.position, [1240, 760]);
+    extension._infoFond.hover = true;
+    extension._infoFond.signaux['notify::hover']();
+    assert.equal(extension._infobulle.visible, true);
+    assert.ok(extension._infobulle.text.includes(legende));
+    extension._infoFond.hover = false;
+    extension._infoFond.signaux['notify::hover']();
+    assert.equal(extension._infobulle.visible, false);
+});
+
+test('mode choisi dans le menu et appliqué au fond', () => {
+    const extension = new contexte.NasaApod();
+    extension._fondsFloutes = [];
+    extension._bouton = new BoutonPanel();
+    extension._etat = {courante: null, favoris: Array(10).fill(null), mode: 'wallpaper'};
+    const actions = [];
+    extension._executer = (...action) => actions.push(action);
+    extension._construireMenu();
+    const modes = extension._bouton.menu.elements.find(element => element.label.text === 'Affichage du fond');
+    assert.deepEqual(modes.menu.elements.map(element => element.label.text),
+        ['Étiré', 'Original', 'Adapté', 'Adapté flouté', 'Mosaïque']);
+    assert.deepEqual(modes.menu.elements.map(element => element.ornement), [0, 0, 0, 0, 1]);
+    modes.menu.elements[2].action();
+    assert.deepEqual(actions, [['mode', 'scaled']]);
+    const automatique = extension._bouton.menu.elements.find(element => element.label.text === 'Actualisation automatique');
+    const info = extension._bouton.menu.elements.find(element => element.label.text === 'Afficher le bouton d’information');
+    automatique.signaux.toggled(automatique, false);
+    info.signaux.toggled(info, false);
+    assert.deepEqual(actions.slice(1), [['actualisation_auto', 'false'], ['afficher_info', 'false']]);
+
+    contexte.Gio.File = {new_for_path: () => ({query_exists: () => true, get_uri: () => 'file:///photo'})};
+    extension._dossier = '/donnees';
+    const parametres = [];
+    extension._fond = {
+        delay() {}, apply() {}, revert() {},
+        set_string: (cle, valeur) => { parametres.push([cle, valeur]); return true; },
+    };
+    extension._appliquer({fichier: 'photo.jpg'}, 'centered');
+    assert.deepEqual(parametres, [
+        ['picture-uri', 'file:///photo'],
+        ['picture-uri-dark', 'file:///photo'],
+        ['picture-options', 'centered'],
+    ]);
+});
+
+test('fond flouté adapté à chaque écran puis supprimé au changement de mode', () => {
+    const extension = new contexte.NasaApod();
+    extension._dossier = '/donnees';
+    extension._fondsFloutes = [];
+    contexte.Gio.File = {new_for_path: () => ({query_exists: () => true, get_uri: () => 'file:///photo.jpg'})};
+    const parametres = [];
+    extension._fond = {
+        delay() {}, apply() {}, revert() {},
+        set_string: (cle, valeur) => { parametres.push([cle, valeur]); return true; },
+    };
+    const moniteurs = contexte.Main.layoutManager.monitors;
+    moniteurs.push({x: 1280, y: 0, width: 1920, height: 1080});
+    try {
+        extension._appliquer({fichier: 'photo.jpg'}, 'blurred');
+        assert.equal(extension._fondsFloutes.length, 2);
+        const [premier, second] = extension._fondsFloutes;
+        assert.equal(second.x, 1280);
+        assert.equal(second.enfants[0].width, 1920);
+        assert.match(premier.enfants[0].style, /background-size: cover/);
+        assert.equal(premier.enfants[0].effet.radius, 30);
+        assert.match(premier.enfants[1].style, /background-size: contain/);
+        assert.equal(premier.enfants[1].effet, undefined);
+        assert.deepEqual(parametres.at(-1), ['picture-options', 'scaled']);
+        extension._appliquer({fichier: 'photo.jpg'}, 'centered');
+        assert.equal(extension._fondsFloutes.length, 0);
+        assert.equal(premier.detruit, true);
+        assert.equal(second.detruit, true);
+    } finally {
+        moniteurs.pop();
+    }
+});
+
+test('connexion vérifie puis réapplique la photo conservée', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    extension._dossier = '/donnees';
+    extension._bouton = new BoutonPanel();
+    extension._infoFond = new Acteur();
+    extension._cacherInfobulle = () => {};
+    extension._construireMenu = () => {};
+    const appliquees = [];
+    extension._appliquer = (photo, mode) => appliquees.push([photo, mode]);
+    const etat = {courante: {fichier: 'photo.jpg'}, mode: 'stretched', actualisation_auto: true, afficher_info: true};
+    extension._executer('etat');
+    processus[0].terminer(etat);
+    assert.equal(processus[1].argumentsProgramme.at(-1), 'actualiser');
+    processus[1].terminer(etat);
+    assert.equal(appliquees.length, 1);
+    assert.equal(appliquees[0][0].fichier, etat.courante.fichier);
+    assert.equal(appliquees[0][1], 'stretched');
+    extension._executer('mode', 'wallpaper');
+    processus[2].terminer({...etat, mode: 'wallpaper'});
+    assert.equal(appliquees[1][1], 'wallpaper');
+});
+
+test('options désactivées persistent au démarrage et arrêtent le minuteur', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    const appliquees = [];
+    extension._appliquer = (photo, mode) => appliquees.push([photo, mode]);
+    extension.enable();
+    const etat = {
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null), mode: 'scaled',
+        actualisation_auto: false, afficher_info: false,
+    };
+    processus[0].terminer(etat);
+    assert.equal(processus.length, 1);
+    assert.equal(extension._infoFond.visible, false);
+    assert.equal(appliquees[0][1], 'scaled');
+    minuteur();
+    assert.equal(processus.length, 1);
+    extension._executer('afficher_info', 'true');
+    processus[1].terminer({...etat, afficher_info: true});
+    assert.equal(extension._infoFond.visible, true);
+    extension._executer('actualisation_auto', 'true');
+    processus[2].terminer({...etat, afficher_info: true, actualisation_auto: true});
+    assert.equal(processus[3].argumentsProgramme.at(-1), 'actualiser');
+});
+
+test('options récupérables si la photo locale manque', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    extension._appliquer = () => { throw new Error('Image locale introuvable.'); };
+    extension.enable();
+    const etat = {
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null), mode: 'scaled',
+        actualisation_auto: false, afficher_info: false,
+    };
+    processus[0].terminer(etat);
+    assert.equal(extension._etat.actualisation_auto, false);
+    assert.equal(extension._infoFond.visible, false);
+    const automatique = extension._bouton.menu.elements.find(element => element.label.text === 'Actualisation automatique');
+    assert.equal(automatique.actif, false);
+});
+
+test('fond flouté restauré avant la vérification réseau', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    const appliquees = [];
+    extension._appliquer = (_photo, mode) => appliquees.push(mode);
+    extension.enable();
+    processus[0].terminer({
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null), mode: 'blurred',
+        actualisation_auto: true, afficher_info: true,
+    });
+    assert.deepEqual(appliquees, ['blurred']);
+    assert.equal(processus[1].argumentsProgramme.at(-1), 'actualiser');
+});

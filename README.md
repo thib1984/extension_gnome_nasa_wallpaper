@@ -1,0 +1,101 @@
+# NASA APOD pour GNOME
+
+Extension pour **GNOME Shell 46**, version détectée sur cette machine.
+Python 3, ses liaisons GObject (`python3-gi`) et les outils `bash`,
+`gnome-extensions` et `zip` doivent être installés. Aucune clé API.
+
+## Installation
+
+Depuis ce dossier :
+
+```bash
+bash install.sh
+```
+
+Fermez puis rouvrez votre session GNOME, puis activez l'extension :
+
+```bash
+gnome-extensions enable nasa-apod@local
+```
+
+Sous Wayland, `Alt+F2`, `r` ne redémarre pas GNOME Shell.
+Le script produit aussi le paquet installable :
+`dist/nasa-apod@local.shell-extension.zip`. Il ne nécessite ni `make` ni `sudo`.
+
+## Utilisation
+
+Cliquez sur l'icône de fusée dans la barre supérieure :
+
+- **Dernière photo** : télécharge et applique la dernière image publiée sur
+  <https://science.nasa.gov/apod/>.
+- **Photo aléatoire (100 dernières)** : tire une publication parmi les
+  100 dernières APOD, puis télécharge et applique son image.
+  Les publications vidéo sont écartées, sans remonter au-delà de ces 100.
+- **Affichage du fond** : étiré (par défaut), original centré à sa taille
+  réelle, adapté sans déformation, adapté avec bords floutés ou mosaïque à
+  taille réelle. Le flou est rendu par GNOME Shell sur chaque écran ; il
+  disparaît lorsque l'extension est désactivée.
+- **Actualisation automatique** : active ou suspend le chargement quotidien ;
+  les actions manuelles restent disponibles.
+- **Afficher le bouton d’information** : affiche ou masque le « i » en bas à
+  droite du bureau. Son survol affiche la légende et les crédits.
+- **Favoris — 10 emplacements** : chaque emplacement permet de sauver la photo
+  actuelle, de l'appliquer sans réseau, de la remplacer ou de le vider.
+
+Le mode d'affichage et les interrupteurs sont conservés entre les sessions.
+
+Par défaut, l'extension récupère la dernière image publiée, jamais une image
+aléatoire. Le bouton aléatoire effectue un tirage ponctuel, sans activer de mode
+automatique. Si l'actualisation automatique est activée, à chaque ouverture de
+session, l'extension vérifie la photo du jour
+et réapplique la photo sélectionnée si elle a déjà été vérifiée aujourd'hui.
+Une vérification toutes les heures détecte ensuite les changements de jour,
+selon la date locale. Il n'y a pas de
+minuteur qui change l'image chaque heure. Un favori choisi reste affiché jusqu'au
+prochain jour ou à une action manuelle. Il en va de même pour une photo aléatoire.
+
+Les variantes claire et sombre du fond d'écran sont mises à jour ensemble.
+Le mode d'affichage GNOME est modifié ; l'écran de verrouillage reste inchangé.
+Une extension affichant ses propres icônes de bureau peut masquer le « i ».
+Désactiver l'extension arrête les téléchargements et le minuteur, sans restaurer
+l'ancien fond d'écran ni supprimer les favoris.
+
+## Données et réseau
+
+Images, légendes, crédits et favoris restent dans
+`${XDG_DATA_HOME:-~/.local/share}/nasa-apod/`. Les dix emplacements sont persistants.
+Les images non référencées sont nettoyées ; l'image précédente reste conservée.
+Plusieurs favoris peuvent référencer la même image sans la dupliquer.
+
+L'archive <https://science.nasa.gov/apod/archive/> fournit la catégorie utilisée
+pour lire les 100 publications via l'API publique WordPress NASA.
+L'extension lit le bloc APOD réel, pas l'image de partage des métadonnées.
+Les images sont téléchargées à leur résolution source.
+
+Seuls les hôtes HTTPS `science.nasa.gov` et `assets.science.nasa.gov` sont autorisés,
+y compris lors des redirections. Les variables de proxy système `HTTP_PROXY` et
+`HTTPS_PROXY` sont prioritaires. Si elles sont absentes, le proxy GNOME est
+résolu pour chaque adresse, y compris via un script de configuration automatique.
+Seule la première route proposée est utilisée ; les proxys HTTP et l'accès direct
+sont pris en charge. La limite est de 100 Mio par image et le délai réseau de
+40 secondes par requête.
+
+En cas d'erreur réseau, de page modifiée ou d'APOD vidéo du jour, une notification
+explique le problème et le fond actuel reste inchangé. Les favoris restent
+utilisables hors ligne. Les légendes restent dans la langue publiée par NASA.
+Les crédits sont conservés : certaines images APOD sont protégées par les droits
+de leur auteur, leur présence sur NASA ne les place pas toutes dans le domaine public.
+
+## Vérification et désactivation
+
+```bash
+python3 -m unittest discover -s tests -v
+node --test tests/test_extension.cjs
+gnome-extensions disable nasa-apod@local
+```
+
+La désinstallation de l'extension conserve les données personnelles :
+
+```bash
+gnome-extensions uninstall nasa-apod@local
+```
