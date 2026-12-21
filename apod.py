@@ -3,7 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import fcntl
 import hashlib
 from html.parser import HTMLParser
@@ -14,14 +14,13 @@ import random
 import re
 import sys
 import tempfile
-from urllib.error import URLError
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.error import HTTPError, URLError
+from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, getproxies
 
 
 SITE = "https://science.nasa.gov"
 ACCUEIL = f"{SITE}/apod/"
-ARCHIVE = f"{ACCUEIL}archive/"
 PREMIER_APOD = date(1995, 6, 16)
 NOM_IMAGE = re.compile(r"[a-f0-9]{64}\.(?:jpg|png|webp|gif)")
 BALISES_VIDES = {
@@ -174,46 +173,19 @@ def lire_photo(html, url):
     return photo
 
 
-class PageArchive(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.categorie = None
-
-    def handle_starttag(self, balise, attributs):
-        attributs = dict(attributs)
-        if "data-starting-query" in attributs:
-            requete = json.loads(attributs["data-starting-query"])
-            if requete.get("post_types") == ["image-article"]:
-                self.categorie = json.loads(requete["base_terms"])["category"]
-
-
-def dernieres_publications():
-    archive = PageArchive()
-    archive.feed(recuperer(ARCHIVE).decode("utf-8"))
-    if not archive.categorie or not str(archive.categorie).isdigit():
-        raise ValueError("Catégorie APOD introuvable dans les archives NASA.")
-    parametres = urlencode({
-        "categories": archive.categorie, "per_page": 100,
-        "orderby": "date", "order": "desc", "_fields": "link",
-    })
-    publications = json.loads(recuperer(f"{SITE}/wp-json/wp/v2/image-article?{parametres}"))
-    urls = list(dict.fromkeys(verifier_url(article["link"]) for article in publications))
-    if len(urls) != 100:
-        raise ValueError(f"Archive NASA incomplète : {len(urls)} publications au lieu de 100.")
-    return urls
-
-
 def choisir_photo(aleatoire=False):
-    urls = dernieres_publications() if aleatoire else [ACCUEIL]
-    if aleatoire:
-        random.shuffle(urls)
-    for url in urls:
+    if not aleatoire:
+        return lire_photo(recuperer(ACCUEIL).decode("utf-8"), ACCUEIL)
+    nombre_jours = (date.today() - PREMIER_APOD).days + 1
+    for decalage in random.sample(range(nombre_jours), nombre_jours):
         try:
-            return lire_photo(recuperer(url).decode("utf-8"), url)
+            return photo_a_date((PREMIER_APOD + timedelta(days=decalage)).isoformat())
         except PasDePhoto:
-            if not aleatoire:
+            continue
+        except HTTPError as erreur:
+            if erreur.code != 404:
                 raise
-    raise PasDePhoto("Aucune photo parmi les 100 dernières publications APOD.")
+    raise PasDePhoto("Aucune photo trouvée dans l'historique APOD.")
 
 
 def photo_a_date(valeur):
@@ -262,6 +234,7 @@ def etat_initial():
     return {
         "verification": "", "courante": None,
         "precedente": None, "favoris": [None] * 10, "mode": "stretched",
+        "recherche": "derniere",
         "actualisation_auto": True, "afficher_info": True,
     }
 
@@ -291,6 +264,9 @@ def lire_etat(dossier):
     etat.setdefault("mode", "stretched")
     if etat["mode"] not in ("stretched", "wallpaper", "centered", "scaled", "blurred"):
         raise ValueError("Mode de fond d'écran invalide dans etat.json.")
+    etat.setdefault("recherche", "derniere")
+    if etat["recherche"] not in ("derniere", "aleatoire"):
+        raise ValueError("Mode de recherche invalide dans etat.json.")
     for cle in ("actualisation_auto", "afficher_info"):
         etat.setdefault(cle, True)
         if not isinstance(etat[cle], bool):
@@ -317,7 +293,10 @@ def executer(dossier, action, valeur=None):
         if etat["courante"] and (dossier / etat["courante"]["fichier"]).is_file():
             return etat
     if action in {"jour", "aleatoire", "actualiser", "date"}:
-        photo = photo_a_date(valeur) if action == "date" else choisir_photo(action == "aleatoire")
+        if action in {"jour", "aleatoire"}:
+            etat["recherche"] = "aleatoire" if action == "aleatoire" else "derniere"
+        photo = (photo_a_date(valeur) if action == "date"
+                 else choisir_photo(etat["recherche"] == "aleatoire"))
         photo = telecharger_photo(photo, dossier)
         etat["precedente"] = etat["courante"]["fichier"] if etat["courante"] else None
         etat["courante"] = photo

@@ -34,3 +34,7 @@
     margin-left: 6px;
 }
 
+.calendar.nasa-apod-calendrier .calendar-day.calendar-weekend {
+    color: inherit;
+}
+

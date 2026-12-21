@@ -1,10 +1,10 @@
-from datetime import date
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 import apod
@@ -59,35 +59,36 @@ class TestAPOD(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pas une image"):
             apod.extension_image(b"<html>Erreur du proxy</html>")
 
-    def test_100_publications_depuis_categorie_archive(self):
-        categorie = '{"post_types":["image-article"],"base_terms":"{\\"category\\":\\"123\\"}"}'
-        archive = f"<div data-starting-query='{categorie}'></div>".encode()
-        publications = [
-            {"link": f"{apod.SITE}/image-article/apod-{indice}/"} for indice in range(100)
-        ]
-        with patch("apod.recuperer", side_effect=[archive, json.dumps(publications).encode()]) as reseau:
-            urls = apod.dernieres_publications()
-        self.assertEqual(len(urls), 100)
-        self.assertIn("categories=123&per_page=100", reseau.call_args.args[0])
-        self.assertEqual(urls[-1], publications[-1]["link"])
-        with patch("apod.recuperer", side_effect=[archive, b"[]"]):
-            with self.assertRaisesRegex(ValueError, "au lieu de 100"):
-                apod.dernieres_publications()
+    def test_aleatoire_couvre_tout_historique(self):
+        dernier = (date.today() - apod.PREMIER_APOD).days
+        for decalage in (0, dernier):
+            with self.subTest(decalage=decalage), \
+                    patch("apod.random.sample", return_value=[decalage]) as tirage, \
+                    patch("apod.photo_a_date", return_value={"titre": "Photo"}) as chercher:
+                self.assertEqual(apod.choisir_photo(True), {"titre": "Photo"})
+                tirage.assert_called_once_with(range(dernier + 1), dernier + 1)
+                chercher.assert_called_once_with(
+                    (apod.PREMIER_APOD + timedelta(days=decalage)).isoformat())
 
-    def test_aleatoire_ecarte_video_sans_sortir_des_100(self):
-        urls = [f"{apod.SITE}/image-article/apod-{indice}/" for indice in range(100)]
-        with patch("apod.dernieres_publications", return_value=urls), \
-                patch("apod.random.shuffle"), \
-                patch("apod.recuperer", side_effect=[page(False).encode(), page().encode()]) as reseau:
-            photo = apod.choisir_photo(True)
-        self.assertEqual(photo["page"], urls[1])
-        self.assertEqual(reseau.call_count, 2)
-        with patch("apod.dernieres_publications", return_value=urls), \
-                patch("apod.random.shuffle"), \
-                patch("apod.recuperer", return_value=page(False).encode()) as reseau:
+    def test_aleatoire_ecarte_videos_et_dates_absentes_sans_masquer_erreurs(self):
+        absente = HTTPError(apod.ACCUEIL, 404, "absente", {}, None)
+        with patch("apod.random.sample", return_value=[0, 1, 2]), \
+                patch("apod.photo_a_date", side_effect=[
+                    apod.PasDePhoto("vidéo"), absente, {"titre": "Photo"},
+                ]) as chercher:
+            self.assertEqual(apod.choisir_photo(True), {"titre": "Photo"})
+        self.assertEqual(chercher.call_count, 3)
+        with patch("apod.random.sample", return_value=[0, 1]), \
+                patch("apod.photo_a_date", side_effect=apod.PasDePhoto("vidéo")) as chercher:
             with self.assertRaises(apod.PasDePhoto):
                 apod.choisir_photo(True)
-        self.assertEqual(reseau.call_count, 100)
+        self.assertEqual(chercher.call_count, 2)
+        for erreur in (URLError("hors ligne"), HTTPError(apod.ACCUEIL, 503, "erreur", {}, None)):
+            with self.subTest(erreur=erreur), \
+                    patch("apod.random.sample", return_value=[0]), \
+                    patch("apod.photo_a_date", side_effect=erreur):
+                with self.assertRaises(type(erreur)):
+                    apod.choisir_photo(True)
 
     def test_photo_a_date_et_erreurs_conservent_etat(self):
         url = "https://apod.nasa.gov/apod/ap001221.html"
@@ -152,12 +153,14 @@ class TestAPOD(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporaire:
             dossier = Path(temporaire)
             ancien_etat = {**apod.etat_initial(), "mode_aleatoire": True}
+            del ancien_etat["recherche"]
             (dossier / "etat.json").write_text(json.dumps(ancien_etat))
             with patch("apod.choisir_photo", return_value=photo) as choisir, \
                     patch("apod.recuperer", return_value=b"\xff\xd8\xffimage"):
                 etat = apod.executer(dossier, "actualiser")
                 choisir.assert_called_once_with(False)
             self.assertNotIn("mode_aleatoire", etat)
+            self.assertEqual(etat["recherche"], "derniere")
             self.assertEqual(etat["verification"], date.today().isoformat())
             with patch("apod.choisir_photo", side_effect=AssertionError("déjà vérifié")):
                 self.assertEqual(apod.executer(dossier, "actualiser"), etat)
@@ -165,6 +168,29 @@ class TestAPOD(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "État APOD invalide"):
                 apod.executer(dossier, "etat")
             self.assertEqual((dossier / "etat.json").read_text(), '{"favoris":[]}')
+
+    def test_recherche_persistante_pilote_actualisation(self):
+        photo = apod.lire_photo(page(), apod.ACCUEIL)
+        with tempfile.TemporaryDirectory() as temporaire:
+            dossier = Path(temporaire)
+            for action, mode, aleatoire in (
+                    ("aleatoire", "aleatoire", True), ("jour", "derniere", False)):
+                with self.subTest(mode=mode), \
+                        patch("apod.choisir_photo", return_value=photo) as choisir, \
+                        patch("apod.recuperer", return_value=b"\xff\xd8\xffimage"):
+                    apod.executer(dossier, action)
+                    choisir.assert_called_once_with(aleatoire)
+                    etat = apod.lire_etat(dossier)
+                    self.assertEqual(etat["recherche"], mode)
+                    etat["verification"] = "1995-06-16"
+                    (dossier / "etat.json").write_text(json.dumps(etat))
+                    choisir.reset_mock()
+                    apod.executer(dossier, "actualiser")
+                    choisir.assert_called_once_with(aleatoire)
+            etat["recherche"] = "invalide"
+            (dossier / "etat.json").write_text(json.dumps(etat))
+            with self.assertRaisesRegex(ValueError, "Mode de recherche invalide"):
+                apod.lire_etat(dossier)
 
     def test_mode_persistant_et_etat_ancien(self):
         with tempfile.TemporaryDirectory() as temporaire:

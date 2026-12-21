@@ -121,20 +121,29 @@ export default class NasaApod extends Extension {
     _construireMenu() {
         const menu = this._bouton.menu;
         menu.removeAll();
+        menu.addMenuItem(new PopupMenu.PopupMenuItem(
+            this._etat?.courante?.date ?? 'Aucune date', {reactive: false}));
         const titre = new PopupMenu.PopupMenuItem(
             this._etat?.courante?.titre ?? 'NASA APOD', {reactive: false});
         titre.label.add_style_class_name('nasa-apod-titre');
         menu.addMenuItem(titre);
-        for (const [libelle, action] of [
-            ['Dernière photo', 'jour'],
-            ['Photo aléatoire (100 dernières)', 'aleatoire'],
+        for (const [libelle, action, recherche] of [
+            ['Dernière photo', 'jour', 'derniere'],
+            ['Photo aléatoire (tout l’historique)', 'aleatoire', 'aleatoire'],
         ]) {
             const element = new PopupMenu.PopupMenuItem(libelle);
+            element.setOrnament((this._etat?.recherche ?? 'derniere') === recherche
+                ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
             element.activate = () => this._executer(action);
             menu.addMenuItem(element);
         }
+        const actualiser = new PopupMenu.PopupMenuItem('Actualiser');
+        actualiser.activate = () => this._executer(
+            this._etat?.recherche === 'aleatoire' ? 'aleatoire' : 'jour');
+        menu.addMenuItem(actualiser);
         const dates = new PopupMenu.PopupSubMenuMenuItem('Choisir une date');
         const calendrier = new Calendar.Calendar();
+        calendrier.add_style_class_name('nasa-apod-calendrier');
         calendrier.setEventSource(new SourceCalendrier());
         const saisie = new St.Entry({
             text: GLib.DateTime.new_now_local().format('%Y-%m-%d'),
@@ -142,8 +151,20 @@ export default class NasaApod extends Extension {
             can_focus: true,
             x_expand: true,
         });
-        calendrier.connect('selected-date-changed', (_calendrier, date) =>
-            saisie.set_text(date.format('%Y-%m-%d')));
+        let jourSelectionne = new Date(`${saisie.get_text()}T12:00:00`);
+        const annees = new PopupMenu.PopupSubMenuMenuItem(`Année : ${jourSelectionne.getFullYear()}`);
+        for (let annee = jourSelectionne.getFullYear(); annee >= 1995; annee--) {
+            annees.menu.addAction(String(annee), () => {
+                const mois = jourSelectionne.getMonth();
+                const jour = Math.min(jourSelectionne.getDate(), new Date(annee, mois + 1, 0).getDate());
+                calendrier.setDate(new Date(annee, mois, jour, 12));
+            });
+        }
+        calendrier.connect('selected-date-changed', (_calendrier, date) => {
+            saisie.set_text(date.format('%Y-%m-%d'));
+            jourSelectionne = new Date(`${saisie.get_text()}T12:00:00`);
+            annees.label.text = `Année : ${jourSelectionne.getFullYear()}`;
+        });
         saisie.clutter_text.connect('activate', () => {
             const texte = saisie.get_text();
             const jour = new Date(`${texte}T12:00:00`);
@@ -166,6 +187,7 @@ export default class NasaApod extends Extension {
         const ligneCalendrier = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
         ligneCalendrier.add_child(calendrier);
         dates.menu.addMenuItem(ligneCalendrier);
+        dates.menu.addMenuItem(annees);
         menu.addMenuItem(dates);
         this._chargement = new PopupMenu.PopupMenuItem('Chargement de l’image…', {reactive: false});
         this._spinner = new Animation.Spinner(16);

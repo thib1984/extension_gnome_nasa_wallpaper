@@ -182,6 +182,37 @@ test('calendrier et saisie appliquent la date choisie', () => {
     saisie.set_text('2000-02-30');
     saisie.signaux['texte:activate']();
     assert.equal(calendrier.date.getDate(), 29);
+    const annees = dates.menu.elements[2];
+    assert.equal(annees.label.text, 'Année : 2000');
+    annees.menu.elements.find(element => element.label.text === '1999').action();
+    assert.equal(saisie.get_text(), '1999-02-28');
+    assert.equal(annees.label.text, 'Année : 1999');
+    bouton.signaux.clicked();
+    assert.deepEqual(actions.at(-1), ['date', '1999-02-28']);
+    annees.menu.elements.find(element => element.label.text === '1995').action();
+    assert.equal(calendrier.date.getFullYear(), 1995);
+});
+
+test('date en première ligne et mode de recherche sélectionné', () => {
+    const extension = new contexte.NasaApod();
+    extension._bouton = new BoutonPanel();
+    extension._etat = {
+        courante: {titre: 'Photo', date: '1995-06-16'},
+        favoris: Array(10).fill(null), recherche: 'aleatoire',
+    };
+    const actions = [];
+    extension._executer = (...action) => actions.push(action);
+    extension._construireMenu();
+    const elements = extension._bouton.menu.elements;
+    assert.equal(elements[0].label.text, '1995-06-16');
+    assert.equal(elements[1].label.text, 'Photo');
+    const derniere = elements.find(element => element.label.text === 'Dernière photo');
+    const aleatoire = elements.find(element => element.label.text === 'Photo aléatoire (tout l’historique)');
+    assert.equal(derniere.ornement, 0);
+    assert.equal(aleatoire.ornement, 1);
+    derniere.activate();
+    aleatoire.activate();
+    assert.deepEqual(actions, [['jour'], ['aleatoire']]);
 });
 
 test('favoris accessibles sans sous-menu imbriqué', () => {
@@ -361,7 +392,7 @@ test('chargement manuel garde le menu ouvert et rétablit les commandes', () => 
     assert.equal(extension._chargement.visible, false);
 
     const aleatoire = extension._bouton.menu.elements.find(
-        element => element.label.text === 'Photo aléatoire (100 dernières)');
+        element => element.label.text === 'Photo aléatoire (tout l’historique)');
     aleatoire.activate();
     assert.equal(processus[1].argumentsProgramme.at(-1), 'aleatoire');
     assert.equal(extension._bouton.menu.isOpen, true);
@@ -369,6 +400,35 @@ test('chargement manuel garde le menu ouvert et rétablit les commandes', () => 
     processus[1].terminer({});
     assert.equal(extension._bouton.menu.sensitive, true);
     assert.equal(extension._chargement.visible, false);
+});
+
+test('Actualiser force le mode sélectionné même avec la même image et sans automatisme', () => {
+    for (const [recherche, action] of [['derniere', 'jour'], ['aleatoire', 'aleatoire']]) {
+        processus.length = 0;
+        const extension = new contexte.NasaApod();
+        extension.path = '/extension';
+        extension._dossier = '/donnees';
+        extension._bouton = new BoutonPanel();
+        extension._infoFond = new Acteur();
+        const etat = {
+            courante: {titre: 'Photo', fichier: 'photo.jpg'},
+            favoris: Array(10).fill(null), mode: 'scaled', recherche,
+            actualisation_auto: false, afficher_info: true,
+            verification: '2026-12-21',
+        };
+        extension._etat = etat;
+        const appliquees = [];
+        extension._appliquer = photo => appliquees.push(photo);
+        extension._construireMenu();
+        const bouton = extension._bouton.menu.elements.find(element => element.label.text === 'Actualiser');
+        bouton.activate();
+        assert.equal(processus[0].argumentsProgramme.at(-1), action);
+        assert.equal(extension._chargement.visible, true);
+        processus[0].terminer(etat);
+        assert.equal(appliquees.length, 1);
+        assert.equal(extension._etat.recherche, recherche);
+        assert.equal(extension._chargement.visible, false);
+    }
 });
 
 test('options désactivées persistent au démarrage et arrêtent le minuteur', () => {

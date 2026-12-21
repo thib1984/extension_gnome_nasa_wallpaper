@@ -43,12 +43,17 @@ Cliquez sur l'icône de fusée dans la barre supérieure :
 
 - **Dernière photo** : télécharge et applique la dernière image publiée sur
   <https://science.nasa.gov/apod/>.
-- **Photo aléatoire (100 dernières)** : tire une publication parmi les
-  100 dernières APOD, puis télécharge et applique son image.
-  Les publications vidéo sont écartées, sans remonter au-delà de ces 100.
+- **Photo aléatoire (tout l’historique)** : tire une date entre le 16 juin 1995
+  et aujourd'hui, puis télécharge et applique son image. Les publications vidéo
+  et les dates sans publication sont écartées.
+- **Actualiser** : force une nouvelle récupération selon le mode sélectionné,
+  même si une actualisation a déjà eu lieu aujourd'hui ou si l'actualisation
+  automatique est désactivée.
 - **Choisir une date** : sélectionnez une date dans le calendrier ou saisissez-la
   au format `AAAA-MM-JJ`, puis cliquez sur **Appliquer**. Les archives commencent
   le 16 juin 1995 ; la touche Entrée dans le champ déplace le calendrier.
+  Le sélecteur **Année** permet de changer d'année directement ; les week-ends
+  restent affichés sans grisage.
 - **Affichage du fond** : étiré (par défaut), original centré à sa taille
   réelle, adapté sans déformation, adapté avec bords floutés ou mosaïque à
   taille réelle. Le flou est rendu par GNOME Shell sur chaque écran ; il
@@ -63,12 +68,15 @@ Cliquez sur l'icône de fusée dans la barre supérieure :
 Survolez l'icône pour afficher le nom de l'extension ; la dernière entrée du
 menu affiche sa version et ouvre le dépôt GitHub.
 
-Le mode d'affichage et les interrupteurs sont conservés entre les sessions.
+La première ligne du menu affiche la date de la photo actuelle.
+Les modes de recherche et d'affichage et les interrupteurs sont conservés
+entre les sessions. Un point indique le mode de recherche sélectionné.
 
 Par défaut, l'extension récupère la dernière image publiée, jamais une image
-aléatoire. Le bouton aléatoire effectue un tirage ponctuel, sans activer de mode
-automatique. Si l'actualisation automatique est activée, à chaque ouverture de
-session, l'extension vérifie la photo du jour
+aléatoire. Les boutons **Dernière photo** et **Photo aléatoire (tout l’historique)**
+appliquent une image et sélectionnent le mode des prochaines actualisations.
+Si l'actualisation automatique est activée, à chaque ouverture de
+session, l'extension vérifie la sélection quotidienne selon ce mode
 et réapplique la photo sélectionnée si elle a déjà été vérifiée aujourd'hui.
 Une vérification toutes les heures détecte ensuite les changements de jour,
 selon la date locale. Il n'y a pas de
@@ -88,8 +96,8 @@ Images, légendes, crédits et favoris restent dans
 Les images non référencées sont nettoyées ; l'image précédente reste conservée.
 Plusieurs favoris peuvent référencer la même image sans la dupliquer.
 
-L'archive <https://science.nasa.gov/apod/archive/> fournit la catégorie utilisée
-pour lire les 100 publications via l'API publique WordPress NASA.
+Le tirage aléatoire couvre toutes les dates depuis le premier APOD,
+sans limite aux publications récentes et sans clé API.
 L'extension lit le bloc APOD réel, pas l'image de partage des métadonnées.
 Les images sont téléchargées à leur résolution source.
 
