@@ -35,9 +35,11 @@ export function ajouterVersion(extension, menu) {
     menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
     menu.addAction(`Version ${extension.metadata.version} — GitHub`, () => {
         try {
-            Gio.AppInfo.launch_default_for_uri(extension.metadata.url, null);
+            if (Gio.AppInfo.launch_default_for_uri(extension.metadata.url, null) === false)
+                throw new Error('Impossible d’ouvrir le dépôt GitHub.');
+            extension._definirErreur('GitHub');
         } catch (erreur) {
-            Main.notifyError(extension.metadata.name, erreur.message);
+            extension._definirErreur('GitHub', erreur.message);
         }
     });
 }

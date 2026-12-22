@@ -52,7 +52,10 @@ const CalendrierApod = GObject.registerClass(class CalendrierApod extends Calend
 });
 
 export default class NasaApod extends Extension {
+    _erreurs = new Map();
+
     enable() {
+        this._erreurs.clear();
         this._dossier = GLib.build_filenamev([GLib.get_user_data_dir(), 'nasa-apod']);
         this._fond = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
         this._etat = null;
@@ -85,12 +88,12 @@ export default class NasaApod extends Extension {
         this._positionnerInfoFond();
         this._moniteursSignal = Main.layoutManager.connect('monitors-changed', () => {
             this._positionnerInfoFond();
-            if (this._etat?.mode === 'blurred' && this._etat.courante) {
+            if (this._fondsFloutes.length && this._etat?.mode === 'blurred' && this._etat.courante) {
                 try {
                     this._afficherFondFloute(this._etat.courante);
+                    this._definirErreur('Fond flouté');
                 } catch (erreur) {
-                    console.error(`[NASA APOD] ${erreur.message}`);
-                    Main.notifyError('NASA APOD', erreur.message);
+                    this._definirErreur('Fond flouté', erreur.message);
                 }
             }
         });
@@ -146,6 +149,26 @@ export default class NasaApod extends Extension {
         this._infobulle?.hide();
     }
 
+    _definirErreur(source, message = null) {
+        if (message !== null) {
+            this._erreurs.set(source, message);
+            console.error(`[NASA APOD] ${message}`);
+        } else {
+            this._erreurs.delete(source);
+        }
+        this._actualiserStatut();
+    }
+
+    _actualiserStatut() {
+        if (this._statut) {
+            this._symboleStatut.text = this._erreurs.size ? '✕' : '✓';
+            this._symboleStatut.style_class = this._erreurs.size ? 'nasa-apod-statut-erreur' : '';
+            this._statut.label.text = this._erreurs.size
+                ? [...this._erreurs].map(([origine, detail]) => `${origine} : ${detail}`).join('\n')
+                : 'OK';
+        }
+    }
+
     _construireMenu() {
         const menu = this._bouton.menu;
         menu.removeAll();
@@ -184,15 +207,25 @@ export default class NasaApod extends Extension {
         calendrier.connect('selected-date-changed', (_calendrier, date) => {
             saisie.set_text(date.format('%Y-%m-%d'));
         });
-        saisie.clutter_text.connect('activate', () => {
+        const validerDate = () => {
             const texte = saisie.get_text();
             const jour = new Date(`${texte}T12:00:00`);
             if (!/^\d{4}-\d{2}-\d{2}$/.test(texte) || Number.isNaN(jour.getTime())
                 || `${jour.getFullYear()}-${String(jour.getMonth() + 1).padStart(2, '0')}-${String(jour.getDate()).padStart(2, '0')}` !== texte) {
-                Main.notifyError('NASA APOD', 'Date attendue au format AAAA-MM-JJ.');
-                return;
+                this._definirErreur('Saisie de date', 'Date attendue au format AAAA-MM-JJ.');
+                return null;
             }
-            calendrier.setDate(jour);
+            if (texte < '1995-06-16' || texte > GLib.DateTime.new_now_local().format('%Y-%m-%d')) {
+                this._definirErreur('Saisie de date', 'Date attendue entre le 16 juin 1995 et aujourd’hui.');
+                return null;
+            }
+            this._definirErreur('Saisie de date');
+            return jour;
+        };
+        saisie.clutter_text.connect('activate', () => {
+            const jour = validerDate();
+            if (jour)
+                calendrier.setDate(jour);
         });
         const ligneDate = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
         ligneDate.add_child(saisie);
@@ -200,7 +233,10 @@ export default class NasaApod extends Extension {
             label: 'Appliquer', style_class: 'button nasa-apod-action',
             can_focus: true, accessible_name: 'Appliquer la photo à cette date',
         });
-        boutonDate.connect('clicked', () => this._executer('date', saisie.get_text()));
+        boutonDate.connect('clicked', () => {
+            if (validerDate())
+                this._executer('date', saisie.get_text());
+        });
         ligneDate.add_child(boutonDate);
         dates.menu.addMenuItem(ligneDate);
         const ligneCalendrier = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
@@ -264,6 +300,15 @@ export default class NasaApod extends Extension {
             favoris.menu.addMenuItem(emplacement);
         }
         menu.addMenuItem(favoris);
+        this._statut = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._symboleStatut = new St.Label({text: '✓', y_align: Clutter.ActorAlign.START});
+        this._statut.insert_child_at_index(this._symboleStatut, 1);
+        this._statut.label.add_style_class_name('nasa-apod-statut-detail');
+        this._statut.label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        this._statut.label.clutter_text.line_wrap = true;
+        this._statut.label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        menu.addMenuItem(this._statut);
+        this._actualiserStatut();
         ajouterVersion(this, menu);
         this._bouton.accessible_name = this._etat?.courante
             ? `NASA APOD : ${this._etat.courante.titre}`
@@ -343,8 +388,11 @@ export default class NasaApod extends Extension {
     }
 
     _executer(action, valeur = null, appliquerAuDemarrage = false) {
-        if (this._occupe)
+        if (this._occupe) {
+            console.warn(`[NASA APOD] Action ignorée : ${action} (${valeur}), opération déjà en cours.`);
             return;
+        }
+        console.log(`[NASA APOD] Début : ${action} (${valeur}), actualisation_auto=${this._etat?.actualisation_auto}.`);
         this._occupe = true;
         this._cacherInfobulle();
         this._bouton.menu.setSensitive(false);
@@ -355,6 +403,8 @@ export default class NasaApod extends Extension {
         this._bouton.accessible_name = 'NASA APOD : opération en cours';
         const annulation = new Gio.Cancellable();
         this._annulation = annulation;
+        const sourceService = `Service APOD (${action}${valeur === null ? '' : ` : ${valeur}`})`;
+        let sourceErreur = 'Lancement du service APOD';
         try {
             const argumentsProgramme = [
                 'python3', GLib.build_filenamev([this.path, 'apod.py']),
@@ -364,31 +414,50 @@ export default class NasaApod extends Extension {
                 argumentsProgramme.push(valeur);
             this._processus = Gio.Subprocess.new(argumentsProgramme,
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+            this._definirErreur(sourceErreur);
+            sourceErreur = sourceService;
             this._processus.communicate_utf8_async(null, annulation, (processus, resultat) => {
                 let actualiser = false;
                 try {
                     const [, sortie, erreur] = processus.communicate_utf8_finish(resultat);
                     if (this._annulation !== annulation)
                         return;
-                    if (!processus.get_successful())
+                    if (!processus.get_successful()) {
+                        if (processus.get_if_exited() && processus.get_exit_status() === 75)
+                            sourceErreur = 'Service APOD';
                         throw new Error(erreur.trim() || 'Le service APOD a échoué.');
+                    }
                     const etat = JSON.parse(sortie);
                     actualiser = (action === 'etat' || action === 'actualisation_auto')
                         && etat.actualisation_auto;
                     const fichierPrecedent = this._etat?.courante?.fichier;
+                    const verificationPrecedente = this._etat?.verification;
                     this._etat = etat;
                     this._infoFond.visible = etat.afficher_info;
-                    if (etat.courante && ((action === 'etat'
-                        && (!etat.actualisation_auto || etat.mode === 'blurred'))
-                        || (action !== 'etat' && (
-                        etat.courante.fichier !== fichierPrecedent
-                        || appliquerAuDemarrage
-                        || ['jour', 'aleatoire', 'date', 'charger', 'mode'].includes(action)))))
+                    // Une actualisation en cache ne prouve pas le rétablissement du service.
+                    const reseauVerifie = ['jour', 'aleatoire', 'date'].includes(action)
+                        || (action === 'actualiser' && etat.actualisation_auto
+                        && (etat.verification !== verificationPrecedente
+                            || etat.courante?.fichier !== fichierPrecedent));
+                    if (action !== 'actualiser' || reseauVerifie)
+                        this._definirErreur(sourceService);
+                    if (reseauVerifie)
+                        this._definirErreur('Service APOD');
+                    if (etat.courante && (
+                        (action === 'etat' && etat.actualisation_auto && etat.mode === 'blurred')
+                        || (action === 'actualiser' && etat.actualisation_auto
+                            && (etat.courante.fichier !== fichierPrecedent || appliquerAuDemarrage))
+                        || ['jour', 'aleatoire', 'date', 'charger', 'mode'].includes(action))) {
+                        console.log(`[NASA APOD] Application du fond : action=${action}, actualisation_auto=${etat.actualisation_auto}, mode=${etat.mode}.`);
+                        sourceErreur = 'Fond d’écran';
                         this._appliquer(etat.courante, etat.mode);
+                        this._definirErreur('Fond d’écran');
+                        this._definirErreur('Fond flouté');
+                    }
+                    console.log(`[NASA APOD] Fin : ${action}, actualisation_auto=${etat.actualisation_auto}.`);
                 } catch (erreur) {
                     if (!annulation.is_cancelled() && this._annulation === annulation) {
-                        console.error(`[NASA APOD] ${erreur.message}`);
-                        Main.notifyError('NASA APOD', erreur.message);
+                        this._definirErreur(sourceErreur, erreur.message);
                     }
                 } finally {
                     if (this._annulation === annulation) {
@@ -410,8 +479,7 @@ export default class NasaApod extends Extension {
             this._spinner.stop();
             this._bouton.menu.setSensitive(true);
             this._construireMenu();
-            console.error(`[NASA APOD] ${erreur.message}`);
-            Main.notifyError('NASA APOD', erreur.message);
+            this._definirErreur(sourceErreur, erreur.message);
         }
     }
 
@@ -436,6 +504,9 @@ export default class NasaApod extends Extension {
         this._infobulle = null;
         this._bouton?.destroy();
         this._bouton = null;
+        this._statut = null;
+        this._symboleStatut = null;
+        this._erreurs.clear();
         this._fond = null;
         this._etat = null;
     }

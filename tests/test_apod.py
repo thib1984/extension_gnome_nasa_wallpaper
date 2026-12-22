@@ -1,4 +1,6 @@
 from datetime import date, timedelta
+from contextlib import nullcontext
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -35,6 +37,38 @@ def page(image=True, date_avec_deux_points=False):
 
 
 class TestAPOD(unittest.TestCase):
+    def test_codes_erreur_distinguent_reseau_et_action(self):
+        for erreur, code in (
+            (URLError("hors ligne"), 75),
+            (HTTPError(apod.ACCUEIL, 503, "indisponible", {}, None), 75),
+            (HTTPError(apod.ACCUEIL, 429, "limite", {}, None), 75),
+            (HTTPError(apod.ACCUEIL, 404, "absente", {}, None), 1),
+            (apod.PasDePhoto("vidéo"), 1),
+            (OSError("fichier local inaccessible"), 1),
+        ):
+            with self.subTest(erreur=erreur), \
+                    patch("sys.argv", ["apod.py", "jour"]), \
+                    patch("apod.verrouiller", return_value=nullcontext()), \
+                    patch("apod.executer", side_effect=erreur), \
+                    patch("sys.stderr", new_callable=StringIO):
+                self.assertEqual(apod.main(), code)
+
+    def test_erreurs_transport_normalisees_sans_masquer_http(self):
+        for erreur in (
+            TimeoutError("délai dépassé"), ConnectionError("connexion interrompue"),
+            HTTPError(apod.ACCUEIL, 404, "absente", {}, None),
+        ):
+            with self.subTest(erreur=erreur), \
+                    patch("apod.getproxies", return_value={"https": "http://proxy.exemple:8080"}), \
+                    patch("apod.build_opener") as ouvrir:
+                ouvrir.return_value.open.side_effect = erreur
+                with self.assertRaises(URLError) as levee:
+                    apod.recuperer(apod.ACCUEIL)
+                if isinstance(erreur, HTTPError):
+                    self.assertIs(levee.exception, erreur)
+                else:
+                    self.assertIs(levee.exception.__cause__, erreur)
+
     def test_formats_accueil_et_archive(self):
         for deux_points in (False, True):
             with self.subTest(deux_points=deux_points):

@@ -59,7 +59,8 @@ Cliquez sur l'icône de fusée dans la barre supérieure :
   taille réelle. Le flou est rendu par GNOME Shell sur chaque écran ; il
   disparaît lorsque l'extension est désactivée.
 - **Actualisation automatique** : active ou suspend le chargement quotidien ;
-  les actions manuelles restent disponibles.
+  une fois désactivée, l'extension ne réapplique plus sa photo, même après un
+  redémarrage de l'extension ou de la session. Les actions manuelles restent disponibles.
 - **Afficher le bouton d’information** : affiche ou masque le « i » en bas à
   droite du bureau. Son survol affiche la légende et les crédits.
 - **Favoris — 10 emplacements** : chaque emplacement permet de sauver la photo
@@ -110,8 +111,19 @@ Seule la première route proposée est utilisée ; les proxys HTTP et l'accès d
 sont pris en charge. La limite est de 100 Mio par image et le délai réseau de
 40 secondes par requête.
 
-En cas d'erreur réseau, de page modifiée ou d'APOD vidéo choisi, une notification
-explique le problème et le fond actuel reste inchangé. Les favoris restent
+Le menu affiche **✓ OK** ou une croix **✕** rouge suivie du détail des erreurs, sans notification
+GNOME. Chaque erreur reste affichée jusqu'à la réussite de l'opération
+correspondante : service APOD, validation de la date, application du fond ou
+ouverture du dépôt GitHub. Les erreurs indépendantes restent visibles ; changer
+une option ou lire une photo en cache ne valide pas le rétablissement du réseau.
+Un échec de lancement du service disparaît dès qu'un nouveau sous-processus
+démarre, sans effacer les erreurs réseau ou celles d'une action particulière.
+Une récupération réussie prouve la reprise du réseau, mais ne résout pas une
+erreur propre à une autre action ou à une autre date. Le service utilise le code
+de sortie 75 pour une panne réseau temporaire ; une publication absente
+(HTTP 404) ou une vidéo reste une erreur de l'action concernée.
+En cas d'erreur réseau, de page modifiée ou d'APOD vidéo choisi, le fond actuel
+reste inchangé. Les favoris restent
 utilisables hors ligne. Les légendes restent dans la langue publiée par NASA.
 Les crédits sont conservés : certaines images APOD sont protégées par les droits
 de leur auteur, leur présence sur NASA ne les place pas toutes dans le domaine public.

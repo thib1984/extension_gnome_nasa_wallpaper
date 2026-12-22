@@ -79,11 +79,16 @@ def recuperer(url, limite=4 * 1024 * 1024):
     else:
         from gi.repository import Gio
         proxy = ProxyGNOME(Gio.ProxyResolver.get_default())
-    with build_opener(proxy, RedirectionNASA()).open(requete, timeout=40) as reponse:
-        contenu = reponse.read(limite + 1)
-        if len(contenu) > limite:
-            raise ValueError("Réponse NASA trop volumineuse.")
-        return contenu
+    try:
+        with build_opener(proxy, RedirectionNASA()).open(requete, timeout=40) as reponse:
+            contenu = reponse.read(limite + 1)
+            if len(contenu) > limite:
+                raise ValueError("Réponse NASA trop volumineuse.")
+            return contenu
+    except URLError:
+        raise
+    except OSError as erreur:
+        raise URLError(str(erreur)) from erreur
 
 
 class PageAPOD(HTMLParser):
@@ -366,6 +371,10 @@ def main():
         print(json.dumps(etat, ensure_ascii=False))
     except (OSError, ValueError, KeyError, TypeError, URLError) as erreur:
         print(f"NASA APOD : {erreur}", file=sys.stderr)
+        # EX_TEMPFAIL distingue une panne réseau d'une erreur propre à l'action.
+        if isinstance(erreur, URLError) and (
+                not isinstance(erreur, HTTPError) or erreur.code >= 500 or erreur.code in (408, 429)):
+            return 75
         return 1
     return 0
 

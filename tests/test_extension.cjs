@@ -64,6 +64,15 @@ class BoutonPanel extends Acteur {
     constructor() { super({height: 20}); this.menu = new Menu(); }
 }
 
+class ElementMenuSimple extends ElementMenu {
+    constructor(texte) {
+        super(texte);
+        this._ornamentIcon = new Acteur();
+        this.add_child(this._ornamentIcon);
+        this.add_child(this.label);
+    }
+}
+
 class Interrupteur extends ElementMenu {
     constructor(texte, actif) { super(texte); this.actif = actif; }
 }
@@ -123,6 +132,8 @@ const contexte = {
                 },
                 communicate_utf8_finish: etat => [true, JSON.stringify(etat), ''],
                 get_successful: () => true,
+                get_if_exited: () => true,
+                get_exit_status: () => 1,
             };
             processus.push(instance);
             return instance;
@@ -150,10 +161,11 @@ const contexte = {
     },
     Main: {
         panel: {addToStatusArea() {}},
-        notifyError() {},
+        notifyError() { assert.fail('Aucune notification GNOME attendue'); },
         layoutManager: {
             addChrome() {},
-            connect() { return 1; },
+            signaux: {},
+            connect(signal, fonction) { this.signaux[signal] = fonction; return 1; },
             primaryMonitor: {x: 0, y: 0, width: 1280, height: 800},
             monitors: [{x: 0, y: 0, width: 1280, height: 800}],
             _backgroundGroup: new Acteur(),
@@ -162,7 +174,7 @@ const contexte = {
     },
     PanelMenu: {Button: BoutonPanel},
     PopupMenu: {
-        PopupMenuItem: ElementMenu,
+        PopupMenuItem: ElementMenuSimple,
         PopupBaseMenuItem: ElementMenu,
         PopupSubMenuMenuItem: ElementMenu,
         PopupSeparatorMenuItem: ElementMenu,
@@ -196,6 +208,25 @@ test('calendrier et saisie appliquent la date choisie', () => {
     saisie.set_text('2000-02-30');
     saisie.signaux['texte:activate']();
     assert.equal(calendrier.date.getDate(), 29);
+    assert.match(extension._statut.label.text, /Saisie de date : Date attendue/);
+    assert.equal(extension._symboleStatut.text, '✕');
+    assert.equal(extension._symboleStatut.style_class, 'nasa-apod-statut-erreur');
+    assert.deepEqual(extension._statut.enfants, [
+        extension._statut._ornamentIcon, extension._symboleStatut, extension._statut.label,
+    ]);
+    bouton.signaux.clicked();
+    assert.equal(actions.length, 1);
+    for (const date of ['1995-06-15', '9999-12-31']) {
+        saisie.set_text(date);
+        bouton.signaux.clicked();
+        assert.equal(actions.length, 1);
+        assert.match(extension._statut.label.text, /Date attendue entre/);
+    }
+    saisie.set_text('2000-02-29');
+    saisie.signaux['texte:activate']();
+    assert.equal(extension._statut.label.text, 'OK');
+    assert.equal(extension._symboleStatut.text, '✓');
+    assert.equal(extension._symboleStatut.style_class, '');
     const [precedent, , , , suivant] = calendrier._topBox.enfants;
     assert.equal(precedent.accessible_name, 'Année précédente');
     assert.equal(suivant.accessible_name, 'Année suivante');
@@ -448,7 +479,7 @@ test('Actualiser force le mode sélectionné même avec la même image et sans a
     }
 });
 
-test('options désactivées persistent au démarrage et arrêtent le minuteur', () => {
+test('options désactivées préservent le fond système au démarrage et arrêtent le minuteur', () => {
     processus.length = 0;
     const extension = new contexte.NasaApod();
     extension.path = '/extension';
@@ -462,7 +493,7 @@ test('options désactivées persistent au démarrage et arrêtent le minuteur', 
     processus[0].terminer(etat);
     assert.equal(processus.length, 1);
     assert.equal(extension._infoFond.visible, false);
-    assert.equal(appliquees[0][1], 'scaled');
+    assert.equal(appliquees.length, 0);
     minuteur();
     assert.equal(processus.length, 1);
     extension._executer('afficher_info', 'true');
@@ -471,6 +502,50 @@ test('options désactivées persistent au démarrage et arrêtent le minuteur', 
     extension._executer('actualisation_auto', 'true');
     processus[2].terminer({...etat, afficher_info: true, actualisation_auto: true});
     assert.equal(processus[3].argumentsProgramme.at(-1), 'actualiser');
+});
+
+test('aucune restauration du fond flouté au redémarrage sans automatisme', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    const appliquees = [];
+    extension._appliquer = (...argumentsFond) => appliquees.push(argumentsFond);
+    extension._afficherFondFloute = (...argumentsFond) => appliquees.push(argumentsFond);
+    extension.enable();
+    processus[0].terminer({
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null), mode: 'blurred',
+        actualisation_auto: false, afficher_info: true,
+    });
+    contexte.Main.layoutManager.signaux['monitors-changed']();
+    assert.equal(appliquees.length, 0);
+    assert.equal(processus.length, 1);
+});
+
+test('désactiver automatisme et modifier les options ne réapplique jamais le fond', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    const appliquees = [];
+    extension._appliquer = (...argumentsFond) => appliquees.push(argumentsFond);
+    extension.enable();
+    const etat = {
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null), mode: 'scaled',
+        actualisation_auto: false, afficher_info: true,
+    };
+    processus[0].terminer(etat);
+    extension._etat.actualisation_auto = true;
+    extension._executer('actualisation_auto', 'false');
+    processus[1].terminer({...etat, courante: {fichier: 'autre.jpg'}});
+    minuteur();
+    assert.equal(processus.length, 2);
+    extension._executer('afficher_info', 'false');
+    processus[2].terminer({...etat, afficher_info: false});
+    extension._executer('actualiser', null, true);
+    processus[3].terminer(etat);
+    assert.equal(appliquees.length, 0);
+    extension._executer('jour');
+    processus[4].terminer(etat);
+    assert.equal(appliquees.length, 1);
 });
 
 test('options récupérables si la photo locale manque', () => {
@@ -484,6 +559,8 @@ test('options récupérables si la photo locale manque', () => {
         actualisation_auto: false, afficher_info: false,
     };
     processus[0].terminer(etat);
+    extension._executer('mode', 'scaled');
+    processus[1].terminer(etat);
     assert.equal(extension._etat.actualisation_auto, false);
     assert.equal(extension._infoFond.visible, false);
     const automatique = extension._bouton.menu.elements.find(element => element.label.text === 'Actualisation automatique');
@@ -503,4 +580,250 @@ test('fond flouté restauré avant la vérification réseau', () => {
     });
     assert.deepEqual(appliquees, ['blurred']);
     assert.equal(processus[1].argumentsProgramme.at(-1), 'actualiser');
+});
+
+test('statut conserve les erreurs indépendantes et ne valide pas le réseau avec un succès local ou en cache', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    extension._appliquer = () => {};
+    extension.enable();
+    const etat = {
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null), mode: 'scaled',
+        actualisation_auto: false, afficher_info: true, verification: '2026-12-21',
+    };
+    processus[0].terminer(etat);
+    assert.equal(extension._statut.label.text, 'OK');
+    extension._executer('jour');
+    processus[1].get_successful = () => false;
+    processus[1].communicate_utf8_finish = () => [true, '', 'Connexion impossible'];
+    processus[1].get_exit_status = () => 75;
+    processus[1].terminer({});
+    assert.match(extension._statut.label.text, /Service APOD : Connexion impossible/);
+
+    const detail = 'Navigateur indisponible <span foreground="red">& erreur</span>';
+    extension._definirErreur('GitHub', detail);
+    assert.ok(extension._statut.label.text.includes(detail));
+    const dates = extension._bouton.menu.elements.find(element => element.label.text === 'Choisir une date');
+    const saisie = dates.menu.elements[0].enfants[0];
+    saisie.set_text('2026-02-30');
+    saisie.signaux['texte:activate']();
+    assert.match(extension._statut.label.text, /Saisie de date/);
+    for (const [action, valeur] of [
+        ['afficher_info', 'false'], ['mode', 'scaled'], ['charger', '1'], ['etat', null],
+        ['actualiser', null],
+    ]) {
+        extension._executer(action, valeur);
+        processus.at(-1).terminer(etat);
+        assert.match(extension._statut.label.text, /Connexion impossible/);
+        assert.match(extension._statut.label.text, /Saisie de date/);
+        assert.match(extension._statut.label.text, /Navigateur indisponible/);
+    }
+    // Même activée, une actualisation déjà vérifiée aujourd'hui utilise le cache.
+    extension._etat = {...etat, actualisation_auto: true};
+    extension._executer('actualiser');
+    processus.at(-1).terminer(extension._etat);
+    assert.match(extension._statut.label.text, /Connexion impossible/);
+
+    extension._executer('jour');
+    processus.at(-1).terminer(etat);
+    assert.doesNotMatch(extension._statut.label.text, /Connexion impossible/);
+    assert.match(extension._statut.label.text, /Saisie de date/);
+    assert.match(extension._statut.label.text, /Navigateur indisponible/);
+    const datesCorrigees = extension._bouton.menu.elements.find(element => element.label.text === 'Choisir une date');
+    const saisieCorrigee = datesCorrigees.menu.elements[0].enfants[0];
+    saisieCorrigee.set_text('2000-02-29');
+    saisieCorrigee.signaux['texte:activate']();
+    assert.doesNotMatch(extension._statut.label.text, /Saisie de date/);
+    assert.match(extension._statut.label.text, /Navigateur indisponible/);
+});
+
+test('erreur de fond conservée sans application puis effacée après réparation du flou ou remplacement réussi', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    let echec = true;
+    extension._afficherFondFloute = () => {
+        if (echec)
+            throw new Error('Flou indisponible');
+    };
+    extension._appliquer = () => extension._afficherFondFloute();
+    extension.enable();
+    const etat = {
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null), mode: 'blurred',
+        actualisation_auto: false, afficher_info: true,
+    };
+    processus[0].terminer(etat);
+    extension._fondsFloutes = [new Acteur()];
+    contexte.Main.layoutManager.signaux['monitors-changed']();
+    assert.match(extension._statut.label.text, /Fond flouté : Flou indisponible/);
+    extension._executer('afficher_info', 'false');
+    processus.at(-1).terminer(etat);
+    extension._executer('actualiser');
+    processus.at(-1).terminer(etat);
+    assert.match(extension._statut.label.text, /Flou indisponible/);
+
+    extension._executer('jour');
+    processus.at(-1).get_successful = () => false;
+    processus.at(-1).get_if_exited = () => false;
+    processus.at(-1).get_exit_status = () => { throw new Error('Processus interrompu par signal'); };
+    processus.at(-1).terminer({});
+    echec = false;
+    contexte.Main.layoutManager.signaux['monitors-changed']();
+    assert.doesNotMatch(extension._statut.label.text, /Fond flouté/);
+    assert.match(extension._statut.label.text, /Service APOD/);
+
+    extension._appliquer = () => { throw new Error('Paramètres GNOME indisponibles'); };
+    extension._executer('mode', 'blurred');
+    processus.at(-1).terminer(etat);
+    contexte.Main.layoutManager.signaux['monitors-changed']();
+    assert.match(extension._statut.label.text, /Fond d’écran : Paramètres GNOME indisponibles/);
+    extension._appliquer = () => extension._afficherFondFloute();
+    echec = true;
+    contexte.Main.layoutManager.signaux['monitors-changed']();
+    extension._executer('jour');
+    processus.at(-1).terminer(etat);
+    assert.doesNotMatch(extension._statut.label.text, /Service APOD/);
+    assert.match(extension._statut.label.text, /Flou indisponible/);
+    extension._appliquer = () => {};
+    extension._executer('mode', 'scaled');
+    processus.at(-1).terminer({...etat, mode: 'scaled'});
+    assert.equal(extension._statut.label.text, 'OK');
+});
+
+test('échecs de lancement, de communication et de réponse JSON restent discrets et récupérables', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    extension._appliquer = () => {};
+    extension.enable();
+    const etat = {
+        courante: null, favoris: Array(10).fill(null),
+        actualisation_auto: false, afficher_info: true,
+    };
+    processus[0].terminer(etat);
+    const lancer = contexte.Gio.Subprocess.new;
+    contexte.Gio.Subprocess.new = () => { throw new Error('Python indisponible'); };
+    try {
+        extension._executer('jour');
+        assert.match(extension._statut.label.text, /Python indisponible/);
+        assert.equal(extension._bouton.menu.sensitive, true);
+        assert.equal(extension._chargement.visible, false);
+    } finally {
+        contexte.Gio.Subprocess.new = lancer;
+    }
+    for (const terminer of [
+        () => { throw new Error('Communication interrompue'); },
+        () => [true, 'JSON invalide', ''],
+    ]) {
+        extension._executer('jour');
+        processus.at(-1).communicate_utf8_finish = terminer;
+        processus.at(-1).terminer({});
+        assert.match(extension._statut.label.text, /Service APOD/);
+        assert.equal(extension._occupe, false);
+    }
+    extension._executer('jour');
+    processus.at(-1).terminer(etat);
+    assert.equal(extension._statut.label.text, 'OK');
+});
+
+test('une nouvelle vérification quotidienne réussie rétablit le statut du service APOD', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    extension._appliquer = () => {};
+    extension.enable();
+    const etat = {
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null), mode: 'scaled',
+        actualisation_auto: false, afficher_info: true, verification: '2026-12-20',
+    };
+    processus[0].terminer(etat);
+    extension._etat.actualisation_auto = true;
+    extension._executer('actualiser');
+    processus.at(-1).get_successful = () => false;
+    processus.at(-1).terminer({});
+    extension._executer('actualiser');
+    processus.at(-1).terminer({...etat, actualisation_auto: true, verification: '2026-12-21'});
+    assert.equal(extension._statut.label.text, 'OK');
+});
+
+test('un lancement réussi corrige seulement les échecs de lancement, pas les erreurs réseau ou propres aux actions', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    const lancer = contexte.Gio.Subprocess.new;
+    const refuserLancement = () => { throw new Error('Python indisponible'); };
+    contexte.Gio.Subprocess.new = refuserLancement;
+    try {
+        extension.enable();
+        assert.match(extension._statut.label.text, /Python indisponible/);
+        assert.equal(extension._occupe, false);
+    } finally {
+        contexte.Gio.Subprocess.new = lancer;
+    }
+
+    extension._executer('jour');
+    assert.doesNotMatch(extension._statut.label.text, /Python indisponible/);
+    processus.at(-1).get_successful = () => false;
+    processus.at(-1).communicate_utf8_finish = () => [true, '', 'Connexion impossible'];
+    processus.at(-1).get_exit_status = () => 75;
+    processus.at(-1).terminer({});
+    extension._executer('etat');
+    processus.at(-1).get_successful = () => false;
+    processus.at(-1).communicate_utf8_finish = () => [true, '', 'État illisible'];
+    processus.at(-1).terminer({});
+
+    contexte.Gio.Subprocess.new = refuserLancement;
+    try {
+        extension._executer('etat');
+        assert.match(extension._statut.label.text, /Python indisponible/);
+        assert.match(extension._statut.label.text, /Service APOD \(etat\) : État illisible/);
+        assert.match(extension._statut.label.text, /Service APOD : Connexion impossible/);
+    } finally {
+        contexte.Gio.Subprocess.new = lancer;
+    }
+    extension._executer('afficher_info', 'false');
+    processus.at(-1).terminer({
+        courante: null, favoris: Array(10).fill(null),
+        actualisation_auto: false, afficher_info: false,
+    });
+    assert.doesNotMatch(extension._statut.label.text, /Python indisponible/);
+    assert.match(extension._statut.label.text, /Service APOD \(etat\) : État illisible/);
+    assert.match(extension._statut.label.text, /Service APOD : Connexion impossible/);
+});
+
+test('réussir une autre action prouve la reprise réseau mais ne corrige pas une photo absente à une date précise', () => {
+    processus.length = 0;
+    const extension = new contexte.NasaApod();
+    extension.path = '/extension';
+    extension._appliquer = () => {};
+    extension.enable();
+    const etat = {
+        courante: {fichier: 'photo.jpg'}, favoris: Array(10).fill(null), mode: 'scaled',
+        actualisation_auto: false, afficher_info: true,
+    };
+    processus[0].terminer(etat);
+    extension._executer('date', '2000-12-20');
+    processus.at(-1).get_successful = () => false;
+    processus.at(-1).communicate_utf8_finish = () => [true, '', 'Aucune publication APOD trouvée à cette date.'];
+    processus.at(-1).terminer({});
+    const erreurDate = extension._statut.label.text;
+
+    extension._executer('jour');
+    processus.at(-1).get_successful = () => false;
+    processus.at(-1).get_exit_status = () => 75;
+    processus.at(-1).communicate_utf8_finish = () => [true, '', 'Réseau inaccessible'];
+    processus.at(-1).terminer({});
+    assert.ok(extension._statut.label.text.includes(erreurDate));
+    assert.match(extension._statut.label.text, /Réseau inaccessible/);
+    for (const [action, valeur] of [
+        ['jour', null], ['aleatoire', null], ['date', '2000-12-21'],
+    ]) {
+        extension._executer(action, valeur);
+        processus.at(-1).terminer(etat);
+        assert.equal(extension._statut.label.text, erreurDate);
+    }
+    extension._executer('date', '2000-12-20');
+    processus.at(-1).terminer(etat);
+    assert.equal(extension._statut.label.text, 'OK');
 });

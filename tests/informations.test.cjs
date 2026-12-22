@@ -10,7 +10,16 @@ const signaux = {};
 const elements = [];
 let infobulle;
 let adresse;
-let erreur;
+const erreurs = new Map();
+const extension = {
+    metadata,
+    _definirErreur(source, message = null) {
+        if (message === null)
+            erreurs.delete(source);
+        else
+            erreurs.set(source, message);
+    },
+};
 const contexte = {
     St: {Label: class {
         constructor(options) { Object.assign(this, options); infobulle = this; }
@@ -26,7 +35,7 @@ const contexte = {
             addChrome() {},
             findMonitorForActor: () => ({x: 0, y: 0, width: 100, height: 100}),
         },
-        notifyError: (titre, message) => { erreur = [titre, message]; },
+        notifyError() { assert.fail('Aucune notification GNOME attendue'); },
     },
     Gio: {AppInfo: {launch_default_for_uri: url => { adresse = url; }}},
     PopupMenu: {PopupSeparatorMenuItem: class {}},
@@ -61,10 +70,18 @@ signaux['notify::hover']();
 assert.equal(infobulle.visible, false);
 signaux.destroy();
 assert.equal(infobulle.detruite, true);
-contexte.ajouterVersion({metadata}, menu);
+contexte.ajouterVersion(extension, menu);
 assert.equal(elements.at(-1).label, `Version ${metadata.version} — GitHub`);
 elements.at(-1).action();
 assert.equal(adresse, metadata.url);
 contexte.Gio.AppInfo.launch_default_for_uri = () => { throw new Error('Navigateur indisponible'); };
 elements.at(-1).action();
-assert.deepEqual(erreur, [metadata.name, 'Navigateur indisponible']);
+assert.equal(erreurs.get('GitHub'), 'Navigateur indisponible');
+contexte.Gio.AppInfo.launch_default_for_uri = () => false;
+elements.at(-1).action();
+assert.equal(erreurs.get('GitHub'), 'Impossible d’ouvrir le dépôt GitHub.');
+erreurs.set('Service APOD', 'Réseau indisponible');
+contexte.Gio.AppInfo.launch_default_for_uri = () => true;
+elements.at(-1).action();
+assert.equal(erreurs.has('GitHub'), false);
+assert.equal(erreurs.get('Service APOD'), 'Réseau indisponible');
